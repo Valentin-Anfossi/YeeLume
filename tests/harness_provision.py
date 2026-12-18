@@ -20,7 +20,8 @@ srv = mock_miio.MockMiIO()
 srv.start()
 try:
     # 1) handshake reveals token
-    did, token = miio.handshake("127.0.0.1", srv.port)
+    did_int, token, ts = miio.handshake("127.0.0.1", srv.port)
+    did = f"{did_int:08x}"
     assert did == f"{mock_miio.FAKE_DEVICE_ID:08x}", did
     assert token == mock_miio.FAKE_TOKEN, token.hex()
     print("✓ handshake: device id + token ok")

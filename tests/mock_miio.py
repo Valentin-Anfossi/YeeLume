@@ -15,6 +15,7 @@ from miio_aes import aes_cbc_encrypt, aes_cbc_decrypt
 MIIO_PORT = 54321
 FAKE_TOKEN = bytes(range(16))          # 000102...0f
 FAKE_DEVICE_ID = 0x0ABCDEF0
+DEV_TS = 1700000000                    # horloge interne du faux device
 
 
 def _md5(b):
@@ -50,11 +51,15 @@ class MockMiIO:
             except socket.timeout:
                 continue
             if len(data) == 32 and data[:2] == b"\x21\x31" and data[4:] == b"\xff" * 28:
-                # hello → device_id + token in checksum field
-                resp = struct.pack(">HHIII", 0x2131, 32, 0, FAKE_DEVICE_ID, 0) + FAKE_TOKEN
+                # hello → device_id + ts + token in checksum field
+                resp = struct.pack(">HHIII", 0x2131, 32, 0, FAKE_DEVICE_ID, DEV_TS) + FAKE_TOKEN
                 s.sendto(resp, addr)
                 continue
             if len(data) < 32 or data[:2] != b"\x21\x31":
+                continue
+            # comme une vraie lampe : on ignore les paquets dont le ts ne colle pas à notre horloge
+            pkt_ts = struct.unpack(">I", data[12:16])[0]
+            if pkt_ts != (DEV_TS + 1) & 0xFFFFFFFF:
                 continue
             enc = data[32:]
             key = _md5(FAKE_TOKEN)
@@ -78,6 +83,6 @@ class MockMiIO:
                 result = ["ok"]
             plain = json.dumps({"id": req.get("id"), "result": result}).encode() + b"\x00"
             enc = aes_cbc_encrypt(key, iv, plain)
-            header16 = struct.pack(">HHIII", 0x2131, 32 + len(enc), 0, FAKE_DEVICE_ID, 0)
+            header16 = struct.pack(">HHIII", 0x2131, 32 + len(enc), 0, FAKE_DEVICE_ID, DEV_TS)
             s.sendto(header16 + _md5(header16 + FAKE_TOKEN + enc) + enc, addr)
         s.close()

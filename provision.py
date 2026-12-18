@@ -51,7 +51,8 @@ def load_token(device_id_or_path: str) -> bytes:
 
 def onboard(ip: str, ssid: str, passwd: str, lan_control: bool = True, log=print):
     """Full setup-mode provisioning of a reset lamp at `ip` (its AP gateway)."""
-    device_id, token = miio.handshake(ip)
+    device_id_int, token, _ts = miio.handshake(ip)
+    device_id = f"{device_id_int:08x}"
     log(f"✓ handshake ok — device id {device_id}, token récupéré")
     path = save_token(device_id, token)
     log(f"✓ token sauvegardé (0600) dans {path}")

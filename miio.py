@@ -33,7 +33,7 @@ def _md5(b: bytes) -> bytes:
 
 
 def handshake(ip: str, port: int = MIIO_PORT, timeout: float = 5.0):
-    """Send miIO hello. Returns (device_id_hex, token_bytes).
+    """Send miIO hello. Returns (device_id_int, token_bytes, device_ts).
 
     In setup mode the lamp reveals its token in the hello response's
     checksum field. If it answers 00..00 or ff..ff, the lamp is already
@@ -45,47 +45,56 @@ def handshake(ip: str, port: int = MIIO_PORT, timeout: float = 5.0):
         data, _ = s.recvfrom(2048)
     if len(data) < 32 or data[:2] != b"\x21\x31":
         raise MiIOError(f"bad hello response from {ip} ({len(data)} bytes)")
-    device_id = data[8:12].hex()
+    device_id = struct.unpack(">I", data[8:12])[0]
+    device_ts = struct.unpack(">I", data[12:16])[0]
     token = data[16:32]
     if token in (b"\x00" * 16, b"\xff" * 16):
         raise MiIOError("lamp did not reveal its token — it is already set up "
                         "(or firmware hides it). Factory-reset the lamp and retry.")
-    return device_id, token
+    return device_id, token, device_ts
 
 
-def _build_packet(token: bytes, device_id: int, payload: dict, msg_id: int) -> bytes:
+def _build_packet(token: bytes, device_id: int, payload: dict, msg_id: int,
+                  ts: int) -> bytes:
     plain = json.dumps({"id": msg_id, **payload}).encode("utf-8") + b"\x00"
     key = _md5(token)
     iv = _md5(key + token)
     enc = aes_cbc_encrypt(key, iv, plain)
-    header16 = struct.pack(">HHIII", 0x2131, 32 + len(enc), 0, device_id, int(time.time()))
+    header16 = struct.pack(">HHIII", 0x2131, 32 + len(enc), 0, device_id, ts)
     checksum = _md5(header16 + token + enc)
     return header16 + checksum + enc
 
 
 def command(ip: str, token: bytes, method: str, params, port: int = MIIO_PORT,
             timeout: float = 5.0, retries: int = 2):
-    """Send an encrypted miIO command, return the parsed 'result'."""
-    device_id = None
-    # device id is needed in the header; grab it with a handshake if unknown
+    """Send an encrypted miIO command, return the parsed 'result'.
+
+    The header `ts` must be the device's own clock (from the hello response)
+    + 1s — the lamp silently drops packets whose ts doesn't match its clock
+    (this is what python-miio does: send_ts = device_ts + 1s).
+    """
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.settimeout(timeout)
+    device_id, device_ts = 0, 0
     try:
-        s.sendto(HELLO, (ip, port))
-        data, _ = s.recvfrom(2048)
-        device_id = struct.unpack(">I", data[8:12])[0]
-    except OSError:
-        device_id = 0
-    last_err = None
-    try:
+        try:
+            s.sendto(HELLO, (ip, port))
+            data, _ = s.recvfrom(2048)
+            device_id = struct.unpack(">I", data[8:12])[0]
+            device_ts = struct.unpack(">I", data[12:16])[0]
+        except OSError:
+            pass
+        last_err = None
         for attempt in range(retries):
             try:
                 pkt = _build_packet(token, device_id, {"method": method, "params": params},
-                                    msg_id=int(time.time() * 1000) & 0x7FFFFFFF)
+                                    msg_id=int(time.time() * 1000) & 0x7FFFFFFF,
+                                    ts=(device_ts + 1) & 0xFFFFFFFF)
                 s.sendto(pkt, (ip, port))
                 data, _ = s.recvfrom(4096)
                 if len(data) < 32 or data[:2] != b"\x21\x31":
                     raise MiIOError("bad response")
+                device_ts = struct.unpack(">I", data[12:16])[0]
                 enc = data[32:]
                 key = _md5(token)
                 iv = _md5(key + token)
