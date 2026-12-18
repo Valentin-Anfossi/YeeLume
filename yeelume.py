@@ -22,11 +22,14 @@ DEFAULT_PORT = 55443
 
 
 def _default_config_dir():
-    """Dossier de config. Sur Android, HOME=/data (non writable) -> on retombe
-    sur le dossier privé de l'app (ANDROID_ARGUMENT = /data/user/0/<pkg>/files)."""
+    """Dossier de config. Sur Android (p4a), HOME n'est pas fiable (/data non
+    writable) : on prend le cwd (= files/app) en priorité, c'est le dossier privé
+    de l'app. Sinon ~/.config/yeelume classique."""
     xdg = os.environ.get("XDG_CONFIG_HOME")
     home = os.path.expanduser("~")
     candidates = []
+    if "ANDROID_DATA" in os.environ:
+        candidates.append(os.path.join(os.getcwd(), ".config", "yeelume"))
     if xdg:
         candidates.append(os.path.join(xdg, "yeelume"))
     candidates.append(os.path.join(home, ".config", "yeelume"))

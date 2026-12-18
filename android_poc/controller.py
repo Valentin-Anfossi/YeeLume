@@ -23,6 +23,9 @@ class BulbController:
     # ---- scan ----
     def scan(self, subnets="auto"):
         """Découvre les lampes du LAN ; fusionne avec la config (offline gardées)."""
+        if subnets in (None, "auto"):
+            # sur émulateur (NAT 10.0.2.x) ou si env absent : sous-réseaux de la config
+            subnets = load_config().get("subnets") or "auto"
         def work():
             found = discover(subnets)
             with self._lock:

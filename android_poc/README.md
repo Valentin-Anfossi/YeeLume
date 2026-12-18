@@ -28,6 +28,32 @@ Build + deploy sur tel en USB (débogage USB ON, accepter la clé RSA) :
 adb devices                             # le tel doit apparaître
 ```
 
+## Test sur émulateur Android (plus simple que le USB)
+
+Prérequis : KVM accessible (`/dev/kvm`) + SDK dans `~/android-sdk`.
+
+```bash
+# une fois : télécharger l'émulateur + une image x86_64
+sdkmanager --sdk_root=$HOME/android-sdk "emulator" "system-images;android-34;default;x86_64"
+# AVD minimal (ou Android Studio > Device Manager)
+mkdir -p ~/.android/avd/emu.avd
+# ~/.android/avd/emu.ini + emu.avd/config.ini pointant sur
+#   image.sysdir.1=system-images/android-34/default/x86_64/
+# lancer headless (pas besoin d'écran) :
+$HOME/android-sdk/emulator/emulator -avd emu -no-window -no-audio -no-boot-anim \
+    -gpu swiftshader_indirect -accel on &
+adb wait-for-device shell getprop sys.boot_completed   # attendre "1"
+
+# build (x86_64 est dans android.archs) puis install sur l'émulateur :
+./build.sh android debug
+adb -s emulator-5554 install -r bin/yeelume-0.1-*debug.apk
+# lancer avec le vrai sous-réseau LAN (l'émulateur est en NAT 10.0.2.x,
+# il atteint le LAN du host directement, mais son /24 local est 10.0.2.0/24) :
+adb -s emulator-5554 shell "YEELUME_SUBNETS=192.168.1.0/24 am start -n dev.yeelume.yeelume/org.kivy.android.PythonActivity"
+adb -s emulator-5554 logcat | grep "python  :"
+adb -s emulator-5554 shell screencap -p /sdcard/s.png && adb -s emulator-5554 pull /sdcard/s.png .
+```
+
 ## Ce qui marche déjà dans le POC
 
 - Scan du LAN (discovery UDP/sonde TCP) → liste des lampes
