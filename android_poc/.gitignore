@@ -7,3 +7,4 @@ miio.py
 miio_aes.py
 provision.py
 icon.png
+.buildozer/
