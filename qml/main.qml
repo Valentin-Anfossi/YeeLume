@@ -675,10 +675,10 @@ ApplicationWindow {
                                             }
                                         }
                                     }
-                                    // cercle ✕ rouge : supprime la dernière quick color (si + d'une)
+                                    // cercle ✕ rouge : supprime la dernière quick color (dès la 1ʳᵉ)
                                     Rectangle {
                                         width: 34; height: 34; radius: 17
-                                        visible: root.quickColors.length > 1
+                                        visible: root.quickColors.length > 0
                                         color: "#e06060"
                                         Label { anchors.centerIn: parent; text: "✕"; color: "#ffffff"; font.pixelSize: 15; font.bold: true }
                                         MouseArea { anchors.fill: parent; onClicked: backend.removeLastQuickColor() }
