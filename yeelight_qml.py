@@ -311,6 +311,8 @@ class Backend(QObject):
                 self._attach_bulb(item[1])
             elif kind == "found":
                 self._apply_found(item)
+            elif kind == "refresh_row":
+                self.model.row_changed(item[1])
             elif kind == "aps":
                 self.provAps.emit(item[1])
             elif kind == "prov_log":
@@ -486,9 +488,11 @@ class Backend(QObject):
 
     @Slot()
     def refresh(self):
+        # refresh ne resynchronise QUE le on/off : la couleur/temp/luminosité restent
+        # celles choisies par l'user (les notifs push les mettent à jour en live)
         for rec in self.model._rows:
             if rec["bulb"] is not None:
-                self._pool.submit(self._safe, lambda b=rec["bulb"]: b.get_props(PROPS_REFRESH))
+                self._pool.submit(self._safe, lambda b=rec["bulb"]: b.get_props(["power"]))
 
     @Slot()
     def discover(self):
@@ -626,58 +630,92 @@ class Backend(QObject):
             self._notify_q.put(("status", f"lanctl: {e}"))
             return False
 
+    def _send(self, row, fn, msg, local):
+        """Envoi optimiste : `local(b)` met à jour l'UI tout de suite ; si la commande
+        échoue côté lampe, on restaure les props d'avant (revert) et on refresh la row."""
+        rec, b = self._row_bulb(row)
+        if not b:
+            return
+        old = dict(b.props)
+        local(b)
+        self.model.row_changed(row)
+        def work():
+            try:
+                fn()
+                if msg:
+                    self._notify_q.put(("status", msg))
+            except BulbError as e:
+                b.props.clear()
+                b.props.update(old)
+                self._notify_q.put(("refresh_row", row))
+                self._notify_q.put(("status", str(e)))
+        self._pool.submit(work)
+
     @Slot(int, bool)
     def setPower(self, row, on):
         rec, b = self._row_bulb(row)
-        if b:
-            self._pool.submit(self._safe, lambda: b.power(on, "smooth", 400),
-                              self._tr("power_on" if on else "power_off", name=rec["name"]))
+        if not b:
+            return
+        self._send(row, lambda: b.power(on, "smooth", 400),
+                   self._tr("power_on" if on else "power_off", name=rec["name"]),
+                   lambda b: b.props.update({"power": "on" if on else "off"}))
 
     @Slot(int)
     def togglePower(self, row):
         rec, b = self._row_bulb(row)
-        if b:
-            self._pool.submit(self._safe, lambda: b.toggle(), self._tr("toggle", name=rec["name"]))
+        if not b:
+            return
+        new = "off" if b.props.get("power") == "on" else "on"
+        self._send(row, lambda: b.toggle(), self._tr("toggle", name=rec["name"]),
+                   lambda b: b.props.update({"power": new}))
 
     @Slot(int, int)
     def setBrightness(self, row, v):
         rec, b = self._row_bulb(row)
-        if b:
-            self._pool.submit(self._safe, lambda: b.bright(v, "smooth", 300), self._tr("bright_set", name=rec["name"], v=v))
+        if not b:
+            return
+        self._send(row, lambda: b.bright(v, "smooth", 300),
+                   self._tr("bright_set", name=rec["name"], v=v),
+                   lambda b: b.props.update({"bright": str(v)}))
 
     @Slot(int, str)
     def setColor(self, row, hexstr):
         rec, b = self._row_bulb(row)
-        if b:
-            # mise à jour locale immédiate : la pastille (hex) suit tout de suite,
-            # même si la notif de la lampe est incomplète
-            try:
-                b.props["rgb"] = str(int(hexstr.lstrip("#"), 16))
-                b.props["color_mode"] = "2"   # couleur envoyée -> mode RGB (notif souvent incomplète)
-                b.props["color_mode"] = "2"
-            except (TypeError, ValueError):
-                pass
-            self._pool.submit(self._safe, lambda: b.rgb(hexstr, effect="smooth", duration=300),
-                              self._tr("color_set", name=rec["name"], c=hexstr))
+        if not b:
+            return
+        try:
+            val = int(hexstr.lstrip("#"), 16)
+        except ValueError:
+            return
+        # mise à jour locale immédiate : la pastille (hex) suit tout de suite,
+        # même si la notif de la lampe est incomplète ; revert si la commande échoue
+        self._send(row, lambda: b.rgb(val, effect="smooth", duration=400),
+                   self._tr("color_set", name=rec["name"], c=f"#{val:06X}"),
+                   lambda b: b.props.update({"rgb": str(val), "color_mode": "2"}))
 
     @Slot(int, int)
     def setCt(self, row, k):
         rec, b = self._row_bulb(row)
-        if b:
-            # mise à jour locale immédiate : le slider température ne revient pas
-            # en arrière et la pastille passe au blanc correspondant tout de suite
-            b.props["ct"] = str(k)
-            b.props["color_mode"] = "1"
-            model = (b.props.get("model") or "")
-            if model.startswith("strip"):
-                # les strips n'ont pas de mode blanc/CT : on émule par une couleur RGB
-                # (avec décalage +1000 K, sinon le strip paraît trop chaud vs les autres)
-                r, g, bb = self._kelvin_to_rgb(k + self.STRIP_CT_OFFSET_K)
-                val = (r << 16) | (g << 8) | bb
-                self._pool.submit(self._safe, lambda: b.rgb(val, effect="smooth", duration=400),
-                                  self._tr("ct_emulated", name=rec["name"], k=k, c=f"{val:06X}"))
-            else:
-                self._pool.submit(self._safe, lambda: b.ct(k, "smooth", 400), self._tr("ct_set", name=rec["name"], k=k))
+        if not b:
+            return
+        model = (b.props.get("model") or "")
+        if model.startswith("strip"):
+            # les strips n'ont pas de mode blanc/CT : on émule par une couleur RGB
+            # (avec décalage +1000 K, sinon le strip paraît trop chaud vs les autres)
+            r, g, bb = self._kelvin_to_rgb(k + self.STRIP_CT_OFFSET_K)
+            val = (r << 16) | (g << 8) | bb
+            fn = lambda: b.rgb(val, effect="smooth", duration=400)
+            msg = self._tr("ct_emulated", name=rec["name"], k=k, c=f"{val:06X}")
+            def local(b):
+                b.props.update({"ct": str(k), "color_mode": "1", "rgb": str(val)})
+        else:
+            fn = lambda: b.ct(k, "smooth", 400)
+            msg = self._tr("ct_set", name=rec["name"], k=k)
+            def local(b):
+                b.props.update({"ct": str(k), "color_mode": "1"})
+        # mise à jour locale immédiate : le slider température ne revient pas en
+        # arrière ; revert sur les anciennes valeurs si la commande échoue
+        self._send(row, fn, msg, local)
 
     @Slot(int, bool)
     def setFlow(self, row, on):
