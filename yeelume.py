@@ -19,7 +19,35 @@ import socket
 import threading
 
 DEFAULT_PORT = 55443
-CONFIG_DIR = os.path.expanduser("~/.config/yeelume")
+
+
+def _default_config_dir():
+    """Dossier de config. Sur Android, HOME=/data (non writable) -> on retombe
+    sur le dossier privé de l'app (ANDROID_ARGUMENT = /data/user/0/<pkg>/files)."""
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    home = os.path.expanduser("~")
+    candidates = []
+    if xdg:
+        candidates.append(os.path.join(xdg, "yeelume"))
+    candidates.append(os.path.join(home, ".config", "yeelume"))
+    android_files = os.environ.get("ANDROID_ARGUMENT") or os.environ.get("ANDROID_PRIVATE")
+    if android_files:
+        candidates.append(os.path.join(android_files, ".config", "yeelume"))
+    candidates.append(os.path.join(os.getcwd(), ".yeelume-config"))
+    for c in candidates:
+        try:
+            os.makedirs(c, exist_ok=True)
+            probe = os.path.join(c, ".writable")
+            with open(probe, "w") as f:
+                f.write("ok")
+            os.remove(probe)
+            return c
+        except OSError:
+            continue
+    return candidates[0]
+
+
+CONFIG_DIR = os.environ.get("YEELUME_CONFIG_DIR") or _default_config_dir()
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 LEGACY_CONFIG_DIR = os.path.expanduser("~/.config/yeelight-kde")
 
@@ -261,6 +289,9 @@ def local_ipv4s():
 
 
 def default_subnets():
+    env = os.environ.get("YEELUME_SUBNETS")
+    if env:
+        return [s.strip() for s in env.split(",") if s.strip()]
     subs = []
     for ip in local_ipv4s():
         subs.append(str(ipaddress.ip_network(ip + "/24", strict=False)))

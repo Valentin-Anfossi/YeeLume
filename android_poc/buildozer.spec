@@ -16,15 +16,21 @@ requirements = python3,kivy
 # la lib yeelume.py + miio.py + miio_aes.py + controller.py sont embarquées via source.dir
 orientation = portrait
 fullscreen = 0
+# SDK/NDK installés manuellement (user-local) -> on les réutilise tels quels
+android.sdk_path = /home/vanfossi/android-sdk
+android.ndk_path = /home/vanfossi/.buildozer/android/platform/android-ndk-r28c
+android.skip_update = True
+# arm pour le téléphone, x86_64 pour l'émulateur Android
+android.archs = arm64-v8a, armeabi-v7a, x86_64
+# permissions réseau + WiFi (scan LAN + provisioning) — section [app] !
+android.permissions = INTERNET,ACCESS_NETWORK_STATE,ACCESS_WIFI_STATE,CHANGE_WIFI_STATE,ACCESS_FINE_LOCATION
 
 [android]
-# permissions réseau + WiFi (scan LAN + provisioning)
-android.permissions = INTERNET,ACCESS_NETWORK_STATE,ACCESS_WIFI_STATE,CHANGE_WIFI_STATE,ACCESS_FINE_LOCATION
 # le scan du /24 depuis le tel Android fonctionne en WiFi normal
 android.api = 34
 android.minapi = 24
 android.sdk = 34
-android.ndk = 25b
+android.ndk = r28c
 
 [buildozer]
 log_level = 2
