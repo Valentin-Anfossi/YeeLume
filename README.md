@@ -5,7 +5,7 @@
 [![Qt](https://img.shields.io/badge/UI-PySide6%2FQt%20Quick-green.svg)](https://doc.qt.io)
 [![Platform](https://img.shields.io/badge/platform-Linux-lightgrey.svg)](https://kde.org/plasma-desktop)
 
-Desktop app + CLI to control **Yeelight** lamps on your LAN. Bilingual EN/FR, auto-discovery, rooms, color wheel, brightness, color temperature (emulated on strips).
+Desktop app + CLI to control **Yeelight** lamps on your LAN. auto-discovery, rooms, color wheel, brightness, color temperature.
 
 ![bulbs](screenshots/bulbs.png)
 
