@@ -8,7 +8,9 @@ title = YeeLume
 package.name = yeelume
 package.domain = dev.yeelume
 source.dir = .
+# la lib (yeelume.py, miio*.py, provision.py) et l'icône sont copiées ici par build.sh
 source.include_exts = py,png,jpg,kv,atlas,json
+icon.filename = icon.png
 version = 0.1
 requirements = python3,kivy
 # la lib yeelume.py + miio.py + miio_aes.py + controller.py sont embarquées via source.dir

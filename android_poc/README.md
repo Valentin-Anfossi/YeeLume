@@ -12,11 +12,20 @@ python3 main.py        # ouvre une fenêtre avec la liste des lampes + scan
 
 ## Build APK (Android)
 
+Prérequis une fois (user-local, rien en root) :
+
 ```bash
-pip install buildozer kivy
-cd android_poc
-buildozer android debug deploy run    # branche un tel en USB (adb) et lance
-# ou juste: buildozer android debug   → bin/yeelume-0.1-arm64-v8a-debug.apk
+pip install --user --break-system-packages kivy buildozer cython
+# JDK 17 + SDK dans ~/android-sdk (jdk/, cmdline-tools/latest/, platform-tools/,
+#   platforms;android-34, build-tools;34.0.0) — téléchargements dl.google.com / adoptium
+```
+
+Build + deploy sur tel en USB (débogage USB ON, accepter la clé RSA) :
+
+```bash
+./build.sh android debug deploy run    # build l'APK, l'installe et la lance
+# ou juste: ./build.sh android debug    → bin/*.apk
+adb devices                             # le tel doit apparaître
 ```
 
 ## Ce qui marche déjà dans le POC

@@ -1,0 +1,9 @@
+build/
+bin/
+.venv/
+__pycache__/
+yeelume.py
+miio.py
+miio_aes.py
+provision.py
+icon.png
