@@ -12,6 +12,7 @@ import colorsys
 import math
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -69,8 +70,6 @@ TR = {
     },
 }
 
-PRESET_COLORS = ["#FFFFFF", "#FF3B30", "#FF9500", "#FFE135", "#34C759",
-                 "#32ADE6", "#5856D6", "#AF52DE", "#FF2D95"]
 
 # palette desktop (qml/main.qml)
 C_BG = (0.055, 0.066, 0.086, 1)        # #0e1116
@@ -189,6 +188,7 @@ class ColorWheel(Widget):
         self.on_pick = None
         self._tid = None
         self._ev = None
+        self._last_pick = 0.0
         self._upd()
 
     def _upd(self, *a):
@@ -211,11 +211,14 @@ class ColorWheel(Widget):
         R = min(self.width, self.height) / 2
         hole = R * 0.26
         if hole < d <= R:
-            h = (math.degrees(math.atan2(dy, dx)) + 360) % 360
+            # Kivy: Y vers le haut ; l'image de la roue est rendue Y vers le bas
+            # -> on inverse dy pour que la teinte corresponde au visuel
+            h = (math.degrees(math.atan2(-dy, dx)) + 360) % 360
             s = min(1.0, (d - hole) / (R - hole))
             r, g, b = colorsys.hsv_to_rgb(h / 360.0, s, 1.0)
             hx = "#%02X%02X%02X" % (int(r * 255), int(g * 255), int(b * 255))
             self.set_center(hx)
+            self._last_pick = time.time()
             if self._ev:
                 self._ev.cancel()
             self._ev = Clock.schedule_once(lambda *a: self.on_pick and self.on_pick(hx), 0.25)
@@ -238,31 +241,6 @@ class ColorWheel(Widget):
             self._tid = None
             return True
         return super().on_touch_up(touch)
-
-
-class ColorDot(Widget):
-    """Bouton rond de couleur (quick colors)."""
-    def __init__(self, hexcolor, on_pick, **kw):
-        super().__init__(size_hint=(None, None), size=(dp(42), dp(42)), **kw)
-        with self.canvas:
-            Color(*hex_rgba(hexcolor))
-            self._c = Ellipse(pos=self.pos, size=self.size)
-            Color(0, 0, 0, 0.4)
-            self._r = Ellipse(pos=self.pos, size=self.size)
-        self.bind(pos=self._upd, size=self._upd)
-        self.on_pick = on_pick
-        self._upd()
-
-    def _upd(self, *a):
-        self._c.pos, self._c.size = self.pos, self.size
-        self._r.pos = (self.x - dp(1), self.y - dp(1))
-        self._r.size = (self.width + dp(2), self.height + dp(2))
-
-    def on_touch_down(self, touch):
-        if self.collide_point(*touch.pos):
-            self.on_pick()
-            return True
-        return super().on_touch_down(touch)
 
 
 class CTSlider(Slider):
@@ -414,6 +392,17 @@ class DetailScreen(Screen):
         self.bright_lbl = Label(text="50%", size_hint_y=None, height=dp(22), color=C_SUB)
         col.add_widget(self.bright_lbl)
 
+        # 2e : température (slider dégradé kelvin)
+        col.add_widget(Label(text=tr(app.lang, "ct") + " (K)", size_hint_y=None, height=dp(24),
+                              color=C_TEXT, halign="left"))
+        self.ct = CTSlider(value=2700, size_hint_y=None, height=dp(44))
+        self._ct_ev = None
+        self.ct.bind(value=lambda s, v: self._debounce_ct(v))
+        col.add_widget(self.ct)
+        self.ct_lbl = Label(text="2700K", size_hint_y=None, height=dp(22), color=C_SUB)
+        col.add_widget(self.ct_lbl)
+
+        # 3e : roue de couleur
         col.add_widget(Label(text=tr(app.lang, "color"), size_hint_y=None, height=dp(24),
                               color=C_TEXT, halign="left"))
         wheel_path = wheel_png(os.path.join(yeelume.CONFIG_DIR, "wheel.png"))
@@ -424,20 +413,6 @@ class DetailScreen(Screen):
         wheel_box.add_widget(self.wheel)
         wheel_box.add_widget(Label(size_hint_x=1))
         col.add_widget(wheel_box)
-
-        dots = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
-        for hx in PRESET_COLORS:
-            dots.add_widget(ColorDot(hx, lambda h=hx: app.ctrl.set_color(self.host, h)))
-        col.add_widget(dots)
-
-        col.add_widget(Label(text=tr(app.lang, "ct") + " (K)", size_hint_y=None, height=dp(24),
-                              color=C_TEXT, halign="left"))
-        self.ct = CTSlider(value=2700, size_hint_y=None, height=dp(44))
-        self._ct_ev = None
-        self.ct.bind(value=lambda s, v: self._debounce_ct(v))
-        col.add_widget(self.ct)
-        self.ct_lbl = Label(text="2700K", size_hint_y=None, height=dp(22), color=C_SUB)
-        col.add_widget(self.ct_lbl)
         return root
 
     def _on_power(self, v):
@@ -481,7 +456,9 @@ class DetailScreen(Screen):
             self.power_sw.active = bool(c.get("power"))
             self.bright.value = c.get("bright") or 50
             self.ct.value = c.get("ct") or 2700
-            if c.get("hex"):
+            # ne pas écraser la pastille centrale juste après un pick utilisateur
+            # (sinon elle "revient" vers la couleur rapportée par la lampe)
+            if c.get("hex") and time.time() - self.wheel._last_pick > 1.5:
                 self.wheel.set_center(c["hex"])
         finally:
             self._syncing = False
