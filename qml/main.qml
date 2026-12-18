@@ -148,7 +148,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 elide: Text.ElideRight
             }
-            Button { text: "🔄 " + tr("refresh"); onClicked: backend.discover() }
+            Button { text: "🔄 " + tr("refresh"); onClicked: { backend.discover(); backend.refresh() } }
             Button { text: tr("all_on"); onClicked: backend.allOn() }
             Button { text: tr("all_off"); onClicked: backend.allOff() }
         }
