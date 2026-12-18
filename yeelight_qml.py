@@ -49,7 +49,7 @@ TRANSLATIONS = {
     "fr": {
         "search": "🔍 Rechercher", "all_on": "Tout ON", "all_off": "Tout OFF",
         "tab_bulbs": "💡 Lampes", "tab_rooms": "🚪 Rooms",
-        "new_room": "＋ Nouvelle room", "no_bulbs": "Aucune lampe\nClique sur 🔍 Rechercher",
+        "new_room": "＋ Nouvelle room",
         "offline": "hors ligne", "on": "ON", "off": "OFF", "rename": "Renommer", "model": "modèle",
         "edit": "✎ Modifier", "delete": "🗑 Supprimer",
         "no_rooms": "Aucune room\nCrée-en une avec ＋", "bulbs_unit": "lampe(s)",
@@ -85,12 +85,20 @@ TRANSLATIONS = {
         "prov_joined": "✓ connecté à l'AP de la lampe (IP estimée: {ip})",
         "prov_running": "→ handshake miIO vers {ip}:54321…",
         "prov_reconnected": "✓ reconnecté à « {name} »",
-        "prov_done_ok": "Lampe provisionnée et LAN Control activé ! Scan du réseau…",
+        "refresh": "Rafraîchir",
+        "no_bulbs": "Aucune lampe\nClique sur 🔄 Rafraîchir",
+        "prov_pair": "Appairer",
+        "prov_wait": "Appairage en cours…",
+        "prov_success": "✓ Lampe appairée ! LAN Control activé, elle rejoint ton WiFi…",
+        "prov_done_fail": "✗ Échec de l'appairage — voir le log ci-dessous.",
+        "prov_close": "Fermer",
+        "prov_conn_ap": "Connecté à l'AP de la lampe (IP: {ip})",
+        "prov_step_wifi": "Renseigne TON WiFi, puis appaire :",
     },
     "en": {
         "search": "🔍 Search", "all_on": "All ON", "all_off": "All OFF",
         "tab_bulbs": "💡 Bulbs", "tab_rooms": "🚪 Rooms",
-        "new_room": "＋ New room", "no_bulbs": "No bulb\nClick 🔍 Search",
+        "new_room": "＋ New room", "no_bulbs": "No bulb\nClick 🔄 Refresh",
         "offline": "offline", "on": "ON", "off": "OFF", "rename": "Rename", "model": "model",
         "edit": "✎ Edit", "delete": "🗑 Delete",
         "no_rooms": "No room\nCreate one with ＋", "bulbs_unit": "bulb(s)",
@@ -126,7 +134,14 @@ TRANSLATIONS = {
         "prov_joined": "✓ connected to the lamp's AP (estimated IP: {ip})",
         "prov_running": "→ miIO handshake to {ip}:54321…",
         "prov_reconnected": "✓ reconnected to « {name} »",
-        "prov_done_ok": "Lamp provisioned, LAN Control ON! Scanning network…",
+        "refresh": "Refresh",
+        "prov_pair": "Pair",
+        "prov_wait": "Pairing…",
+        "prov_success": "✓ Lamp paired! LAN Control ON, joining your WiFi…",
+        "prov_done_fail": "✗ Pairing failed — see log below.",
+        "prov_close": "Close",
+        "prov_conn_ap": "Connected to the lamp's AP (IP: {ip})",
+        "prov_step_wifi": "Enter YOUR WiFi, then pair:",
     },
 }
 
@@ -225,6 +240,8 @@ class Backend(QObject):
     provLog = Signal(str)
     provDone = Signal(bool, str)
     provBusy = Signal(bool)
+    provApJoined = Signal(str)          # ip estimée de la lampe en mode AP
+    provJoinDone = Signal(bool, str)
 
     def __init__(self):
         super().__init__()
@@ -284,6 +301,10 @@ class Backend(QObject):
                 self.provDone.emit(item[1], item[2])
             elif kind == "prov_busy":
                 self.provBusy.emit(item[1])
+            elif kind == "prov_ap_joined":
+                self.provApJoined.emit(item[1])
+            elif kind == "prov_join_done":
+                self.provJoinDone.emit(item[1], item[2])
         # 2) détecte les changements de props (notifications + get_props) et émet dataChanged
         for i, rec in enumerate(self.model._rows):
             b = rec["bulb"]
@@ -499,27 +520,45 @@ class Backend(QObject):
     def joinAp(self, ssid):
         import provision, miio, time as _t
         def work():
-            self._notify_q.put(("prov_log", self._tr("prov_joining", ssid=ssid)))
-            provision.join_ap(ssid)
-            _t.sleep(1.5)
-            self._setup_ip = miio.guess_setup_ip()
-            self._notify_q.put(("prov_log", self._tr("prov_joined", ip=self._setup_ip)))
+            try:
+                self._prev_conn = provision.current_connection()   # WiFi à restaurer après
+                self._notify_q.put(("prov_log", self._tr("prov_joining", ssid=ssid)))
+                provision.join_ap(ssid)
+                _t.sleep(1.5)
+                self._setup_ip = miio.guess_setup_ip()
+                self._notify_q.put(("prov_log", self._tr("prov_joined", ip=self._setup_ip)))
+                self._notify_q.put(("prov_join_done", True, self._setup_ip))
+                self._notify_q.put(("prov_ap_joined", self._setup_ip))
+            except Exception as e:
+                self._notify_q.put(("prov_log", f"✗ {e}"))
+                self._notify_q.put(("prov_join_done", False, str(e)))
         self._prov_thread(work)
 
-    @Slot(str, str, str)
-    def runOnboard(self, ssid, psk, reconnect):
+    @Slot(str, str)
+    def runOnboard(self, ssid, psk):
         import provision, miio
         def work():
-            ip = getattr(self, "_setup_ip", None) or miio.guess_setup_ip()
-            self._notify_q.put(("prov_log", self._tr("prov_running", ip=ip)))
-            device_id, _token = provision.onboard(
-                ip, ssid, psk, lan_control=True,
-                log=lambda m: self._notify_q.put(("prov_log", m)))
-            if reconnect:
-                provision.reconnect(reconnect)
-                self._notify_q.put(("prov_log", self._tr("prov_reconnected", name=reconnect)))
-            self._notify_q.put(("prov_done", True, self._tr("prov_done_ok")))
-            self.discover()   # la lampe rejoint le réseau → on la scanne
+            ok = True
+            try:
+                ip = getattr(self, "_setup_ip", None) or miio.guess_setup_ip()
+                self._notify_q.put(("prov_log", self._tr("prov_running", ip=ip)))
+                provision.onboard(ip, ssid, psk, lan_control=True,
+                                  log=lambda m: self._notify_q.put(("prov_log", m)))
+            except Exception as e:
+                ok = False
+                self._notify_q.put(("prov_log", f"✗ {e}"))
+            finally:
+                # dans tous les cas : quitter l'AP de la lampe et revenir au WiFi normal
+                prev = getattr(self, "_prev_conn", None)
+                if prev:
+                    try:
+                        provision.reconnect(prev)
+                        self._notify_q.put(("prov_log", self._tr("prov_reconnected", name=prev)))
+                    except Exception as e:
+                        self._notify_q.put(("prov_log", f"✗ reconnect: {e}"))
+            self._notify_q.put(("prov_done", ok,
+                                self._tr("prov_success" if ok else "prov_done_fail")))
+            self.discover()   # succès ou échec → on re-scanne le réseau
         self._prov_thread(work)
 
     @Slot(str, str, bool, result=bool)
