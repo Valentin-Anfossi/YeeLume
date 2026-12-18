@@ -1,0 +1,76 @@
+# Thème YeeLume mobile — même palette que l'app desktop (qml/main.qml)
+#:import dp kivy.metrics.dp
+
+# fond global
+<ScreenManager>:
+    canvas.before:
+        Color:
+            rgba: 0.055, 0.066, 0.086, 1   # #0e1116
+        Rectangle:
+            pos: self.pos
+            size: self.size
+
+<Screen>:
+    canvas.before:
+        Color:
+            rgba: 0.055, 0.066, 0.086, 1
+        Rectangle:
+            pos: self.pos
+            size: self.size
+
+# bouton standard : fond sombre arrondi, plus clair au toucher (comme les cartes desktop)
+<YButton@Button>:
+    background_color: 0, 0, 0, 0
+    color: 0.93, 0.93, 0.93, 1
+    canvas.before:
+        Color:
+            rgba: (0.23, 0.27, 0.35, 1) if self.state == 'down' else (0.137, 0.157, 0.196, 1)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(8)]
+
+# bouton transparent posé sur une carte (le fond vient du conteneur)
+<CardButton@Button>:
+    background_color: 0, 0, 0, 0
+    color: 0.93, 0.93, 0.93, 1
+
+# slider CT : piste transparente (le dégradé est dessiné par CTSlider)
+<CTSlider>:
+    background_color: 0, 0, 0, 0
+
+# labels par défaut
+<Label>:
+    color: 0.93, 0.93, 0.93, 1
+
+# sliders : piste plus épaisse, curseur plus gros
+<Slider>:
+    background_width: dp(5)
+    cursor_size: dp(22), dp(22)
+    background_color: 0.25, 0.29, 0.36, 1
+
+# switch
+<Switch>:
+    canvas.after:
+        Color:
+            rgba: (1.0, 0.88, 0.21, 1) if self.active else (0.29, 0.31, 0.35, 1)
+        Ellipse:
+            pos: self.x + dp(4) + (self.width - dp(34)) * self.active, self.y + dp(7)
+            size: dp(20), dp(20)
+
+# barre de scroll discrète
+<ScrollView>:
+    bar_color: 0.25, 0.29, 0.36, 0.8
+    bar_width: dp(4)
+
+# champ texte sombre
+<TextInput>:
+    background_color: 0.14, 0.16, 0.20, 1
+    foreground_color: 0.93, 0.93, 0.93, 1
+    cursor_color: 1.0, 0.88, 0.21, 1
+    size_hint_y: None
+    height: dp(44)
+
+<Spinner>:
+    background_color: 0.14, 0.16, 0.20, 1
+    color: 0.93, 0.93, 0.93, 1

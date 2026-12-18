@@ -1,11 +1,15 @@
 """YeeLume Android — UI Kivy (packagée en APK avec buildozer, voir buildozer.spec).
 
+Design porté de l'app desktop : thème sombre theme.kv (palette #0e1116/#1a1d24/#FFE135),
+cartes arrondies, pastille or avec halo, roue de couleur HSV (wheel.py), slider CT en
+dégradé kelvin.
+
 Test desktop :  python3 main.py
 Build APK   :  ./build.sh android debug deploy run   (voir README.md)
 Logique dans controller.py (pur Python, réutilise yeelume.py tel quel).
-
-Écrans : main (liste des lampes) / detail (lightcard) / settings / add.
 """
+import colorsys
+import math
 import os
 import sys
 
@@ -14,9 +18,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from kivy.app import App
 from kivy.clock import Clock
-from kivy.graphics import Color, Ellipse
+from kivy.core.image import Image as CoreImage
+from kivy.graphics import Color, Ellipse, Rectangle, RoundedRectangle
+from kivy.lang import Builder
+from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
-from kivy.uix.button import Button
 from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.screenmanager import Screen, ScreenManager
@@ -24,12 +30,16 @@ from kivy.uix.slider import Slider
 from kivy.uix.spinner import Spinner
 from kivy.uix.switch import Switch
 from kivy.uix.textinput import TextInput
-from kivy.metrics import dp
+from kivy.uix.widget import Widget
 
+import yeelume
 from controller import BulbController
+from wheel import wheel_png
 from yeelume import load_config, save_config
 
-# ---------- traductions (mêmes clés que la desktop) ----------
+Builder.load_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), "theme.kv"))
+
+# ---------- traductions ----------
 TR = {
     "en": {
         "title": "💡 YeeLume", "refresh": "🔄", "all_on": "All ON", "all_off": "All OFF",
@@ -37,7 +47,7 @@ TR = {
         "on": "on", "off": "off", "offline": "offline",
         "add_lamp": "＋ Add lamp", "settings": "⚙ Settings",
         "back": "← Back", "brightness": "Brightness", "color": "Color",
-        "ct": "White temp", "name": "Name", "save": "Save", "cancel": "Cancel",
+        "ct": "White temp", "name": "Name", "save": "Save",
         "language": "Language", "scan_lan": "🔄 Scan LAN",
         "add_hint": "Scan finds Yeelights already on this WiFi.\n"
                     "To onboard a brand-new bulb (softAP provisioning), first connect this phone "
@@ -50,7 +60,7 @@ TR = {
         "on": "allumée", "off": "éteinte", "offline": "hors ligne",
         "add_lamp": "＋ Ajouter", "settings": "⚙ Réglages",
         "back": "← Retour", "brightness": "Luminosité", "color": "Couleur",
-        "ct": "Température", "name": "Nom", "save": "OK", "cancel": "Annuler",
+        "ct": "Température", "name": "Nom", "save": "OK",
         "language": "Langue", "scan_lan": "🔄 Scanner le réseau",
         "add_hint": "Le scan trouve les Yeelight déjà sur ce WiFi.\n"
                     "Pour une ampoule neuve (provisioning softAP), connecte d'abord ce téléphone "
@@ -62,86 +72,269 @@ TR = {
 PRESET_COLORS = ["#FFFFFF", "#FF3B30", "#FF9500", "#FFE135", "#34C759",
                  "#32ADE6", "#5856D6", "#AF52DE", "#FF2D95"]
 
+# palette desktop (qml/main.qml)
+C_BG = (0.055, 0.066, 0.086, 1)        # #0e1116
+C_HEADER = (0.102, 0.114, 0.141, 1)    # #1a1d24
+C_CARD_A = (0.102, 0.114, 0.141, 1)    # #1a1d24
+C_CARD_B = (0.090, 0.102, 0.129, 1)    # #171a21
+C_CARD_SEL = (0.169, 0.227, 0.333, 1)  # #2b3a55
+C_BTN = (0.137, 0.157, 0.196, 1)     # #232833
+C_BTN_DOWN = (0.23, 0.27, 0.35, 1)
+C_TEXT = (0.933, 0.933, 0.933, 1)      # #eeeeee
+C_SUB = (0.561, 0.639, 0.749, 1)       # #8fa3bf
+C_GOLD = (1.0, 0.882, 0.208, 1)         # #FFE135
+C_GOLD_BORDER = (1.0, 0.969, 0.682, 1) # #FFF7AE
+C_OFF = (0.29, 0.31, 0.35, 1)         # #4a4f5a
+
 
 def tr(lang, key):
     return TR.get(lang, TR["en"]).get(key, key)
 
 
-class DotButton(Button):
-    """Pastille lumineuse cliquable : or + halo quand allumée, grise sinon."""
+def hex_rgba(hx, a=1.0):
+    v = int(hx.lstrip("#"), 16)
+    return ((v >> 16) / 255.0, ((v >> 8) & 0xFF) / 255.0, (v & 0xFF) / 255.0, a)
+
+
+# ---------- widgets custom ----------
+
+class DotButton(Widget):
+    """Pastille cliquable : halo or concentrique + cœur or (comme la desktop)."""
     def __init__(self, on, **kw):
-        super().__init__(size_hint=(None, None), size=(dp(46), dp(46)),
-                         background_color=(0, 0, 0, 0), **kw)
+        super().__init__(size_hint=(None, None), size=(dp(48), dp(48)), **kw)
         self.on = on
-        with self.canvas.before:
+        with self.canvas:
             if on:
-                Color(1.0, 0.84, 0.0, 0.35)
-                self._glow = Ellipse(pos=self.pos, size=self.size)
-            Color(1.0, 0.88, 0.21, 1.0) if on else Color(0.29, 0.31, 0.35, 1.0)
-            self._dot = Ellipse(pos=(0, 0), size=(16, 16))
+                Color(1.0, 0.843, 0.0, 0.12)
+                self._g3 = Ellipse(pos=self.pos, size=self.size)
+                Color(1.0, 0.843, 0.0, 0.20)
+                self._g2 = Ellipse(pos=self.pos, size=self.size)
+                Color(1.0, 0.843, 0.0, 0.33)
+                self._g1 = Ellipse(pos=self.pos, size=self.size)
+            if on:
+                Color(*C_GOLD)
+            else:
+                Color(*C_OFF)
+            self._dot = Ellipse(pos=self.pos, size=(dp(16), dp(16)))
+            if on:
+                Color(*C_GOLD_BORDER)
+            else:
+                Color(0, 0, 0, 0.4)
+            self._ring = Ellipse(pos=self.pos, size=(dp(16), dp(16)))
+        # anneau fin autour du cœur
+        self.on_release_cb = None
         self.bind(pos=self._upd, size=self._upd)
+        self._upd()
 
     def _upd(self, *a):
-        cx = self.x + self.width / 2
-        cy = self.y + self.height / 2
-        self._dot.pos = (cx - 8, cy - 8)
-        if hasattr(self, "_glow"):
-            self._glow.pos = (self.x, self.y)
-            self._glow.size = (self.width, self.height)
+        cx, cy = self.x + self.width / 2, self.y + self.height / 2
+        for g in (getattr(self, "_g3", None), getattr(self, "_g2", None), getattr(self, "_g1", None)):
+            if g is not None:
+                g.pos = (cx - self.width / 2, cy - self.height / 2)
+                g.size = (self.width, self.height)
+        d = dp(16)
+        self._dot.pos = (cx - d / 2, cy - d / 2)
+        self._dot.size = (d, d)
+        self._ring.pos = (cx - d / 2 - dp(1), cy - d / 2 - dp(1))
+        self._ring.size = (d + dp(2), d + dp(2))
+
+    def on_touch_down(self, touch):
+        if self.collide_point(*touch.pos):
+            if self.on_release_cb:
+                self.on_release_cb()
+            return True
+        return super().on_touch_down(touch)
 
 
 class BulbCard(BoxLayout):
-    """Ligne de la liste : pastille (toggle on/off) + corps (ouvre la lightcard)."""
-    def __init__(self, app, card, **kw):
-        super().__init__(size_hint_y=None, height=dp(64), spacing=6, padding=(dp(8), dp(4)), **kw)
+    """Ligne liste : pastille (toggle) + corps (ouvre la lightcard), fond carte arrondie."""
+    def __init__(self, app, card, index=0, **kw):
+        super().__init__(size_hint_y=None, height=dp(72), spacing=dp(6),
+                         padding=(dp(10), dp(6)), **kw)
         self.app = app
         self.host = card["host"]
-        self.card = card
+        with self.canvas.before:
+            Color(*(C_CARD_A if index % 2 else C_CARD_B))
+            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
+        self.bind(pos=self._upd, size=self._upd)
         dot = DotButton(on=card["power"] and card["online"])
-        dot.bind(on_release=lambda *a: app.ctrl.toggle_power(self.host))
+        dot.on_release_cb = lambda: app.ctrl.toggle_power(self.host)
         self.add_widget(dot)
         sub = f"{card['host']} · " + (tr(app.lang, "offline") if not card["online"] else
               (tr(app.lang, "on") + f" · {card['bright']}%" if card["power"] else tr(app.lang, "off")))
-        body = Button(text=f"{card['name']}\n{sub}", halign="left", valign="middle",
-                      background_color=(0.16, 0.18, 0.22, 1), color=(0.93, 0.93, 0.93, 1))
+        from kivy.factory import Factory
+        body = Factory.CardButton(text=f"{card['name']}\n{sub}", halign="left", valign="middle")
+        body.text_size = (None, None)
         body.bind(on_release=lambda *a: app.open_detail(self.host))
         self.add_widget(body)
 
+    def _upd(self, *a):
+        self._bg.pos = self.pos
+        self._bg.size = self.size
+
+
+class ColorWheel(Widget):
+    """Roue HSV (image pré-rendue wheel.py) + pastille centrale = couleur courante."""
+    def __init__(self, png_path, **kw):
+        super().__init__(**kw)
+        tex = CoreImage(png_path).texture
+        with self.canvas:
+            self._bg = Rectangle(texture=tex, pos=self.pos, size=self.size)
+        with self.canvas.after:
+            self._ccolor = Color(1, 1, 1, 1)
+            self._center = Ellipse(pos=self.pos, size=self.size)
+            Color(0, 0, 0, 0.53)
+            self._ring = Ellipse(pos=self.pos, size=self.size)
+        self.bind(pos=self._upd, size=self._upd)
+        self.on_pick = None
+        self._tid = None
+        self._ev = None
+        self._upd()
+
+    def _upd(self, *a):
+        self._bg.pos, self._bg.size = self.pos, self.size
+        d = min(self.width, self.height) * 0.52
+        cx, cy = self.x + self.width / 2, self.y + self.height / 2
+        self._center.pos = (cx - d / 2, cy - d / 2)
+        self._center.size = (d, d)
+        self._ring.pos = (cx - d / 2 - dp(1), cy - d / 2 - dp(1))
+        self._ring.size = (d + dp(2), d + dp(2))
+
+    def set_center(self, hx):
+        r, g, b, _ = hex_rgba(hx)
+        self._ccolor.rgba = (r, g, b, 1)
+
+    def _pick(self, x, y):
+        cx, cy = self.x + self.width / 2, self.y + self.height / 2
+        dx, dy = x - cx, y - cy
+        d = math.hypot(dx, dy)
+        R = min(self.width, self.height) / 2
+        hole = R * 0.26
+        if hole < d <= R:
+            h = (math.degrees(math.atan2(dy, dx)) + 360) % 360
+            s = min(1.0, (d - hole) / (R - hole))
+            r, g, b = colorsys.hsv_to_rgb(h / 360.0, s, 1.0)
+            hx = "#%02X%02X%02X" % (int(r * 255), int(g * 255), int(b * 255))
+            self.set_center(hx)
+            if self._ev:
+                self._ev.cancel()
+            self._ev = Clock.schedule_once(lambda *a: self.on_pick and self.on_pick(hx), 0.25)
+
+    def on_touch_down(self, touch):
+        if self.collide_point(*touch.pos):
+            self._tid = touch.uid
+            self._pick(touch.x, touch.y)
+            return True
+        return super().on_touch_down(touch)
+
+    def on_touch_move(self, touch):
+        if touch.uid == self._tid:
+            self._pick(touch.x, touch.y)
+            return True
+        return super().on_touch_move(touch)
+
+    def on_touch_up(self, touch):
+        if touch.uid == self._tid:
+            self._tid = None
+            return True
+        return super().on_touch_up(touch)
+
+
+class ColorDot(Widget):
+    """Bouton rond de couleur (quick colors)."""
+    def __init__(self, hexcolor, on_pick, **kw):
+        super().__init__(size_hint=(None, None), size=(dp(42), dp(42)), **kw)
+        with self.canvas:
+            Color(*hex_rgba(hexcolor))
+            self._c = Ellipse(pos=self.pos, size=self.size)
+            Color(0, 0, 0, 0.4)
+            self._r = Ellipse(pos=self.pos, size=self.size)
+        self.bind(pos=self._upd, size=self._upd)
+        self.on_pick = on_pick
+        self._upd()
+
+    def _upd(self, *a):
+        self._c.pos, self._c.size = self.pos, self.size
+        self._r.pos = (self.x - dp(1), self.y - dp(1))
+        self._r.size = (self.width + dp(2), self.height + dp(2))
+
+    def on_touch_down(self, touch):
+        if self.collide_point(*touch.pos):
+            self.on_pick()
+            return True
+        return super().on_touch_down(touch)
+
+
+class CTSlider(Slider):
+    """Slider de température avec piste en dégradé kelvin (1700K..6500K)."""
+    def __init__(self, **kw):
+        super().__init__(min=1700, max=6500, step=50, background_color=(0, 0, 0, 0),
+                         cursor_size=(dp(22), dp(22)), background_width=dp(8), **kw)
+        self.bind(pos=self._redraw, size=self._redraw)
+        Clock.schedule_once(lambda *a: self._redraw(), 0)
+
+    def _redraw(self, *a):
+        self.canvas.before.clear()
+        w = self.width
+        if w <= 0:
+            return
+        n = max(2, int(w / dp(6)))
+        y = self.y + self.height / 2 - dp(4)
+        with self.canvas.before:
+            for i in range(n):
+                k = self.min + (self.max - self.min) * i / (n - 1)
+                r, g, b = yeelume.kelvin_to_rgb(int(k))
+                Color(r / 255.0, g / 255.0, b / 255.0, 1)
+                Rectangle(pos=(self.x + w * i / n, y), size=(w / n + 1, dp(8)))
+
+
+# ---------- écrans ----------
 
 class MainScreen(Screen):
     def build(self, app):
         self.app = app
-        root = BoxLayout(orientation="vertical", padding=dp(8), spacing=dp(8))
+        root = BoxLayout(orientation="vertical", spacing=0)
 
-        # header : titre à gauche, status + refresh/all on/all off à droite
-        head = BoxLayout(size_hint_y=None, height=dp(52), spacing=6)
-        head.add_widget(Label(text=tr(app.lang, "title"), bold=True, font_size="20sp",
-                              size_hint_x=None, width=dp(150), color=(0.95, 0.95, 0.95, 1)))
-        self.status = Label(text="—", size_hint_x=1, color=(0.56, 0.64, 0.75, 1))
+        # header façon desktop : barre #1a1d24 + filet bas
+        head = BoxLayout(size_hint_y=None, height=dp(56), spacing=dp(6),
+                         padding=(dp(12), 0, dp(12), 0))
+        with head.canvas.before:
+            Color(*C_HEADER)
+            head._bg = Rectangle(pos=head.pos, size=head.size)
+            Color(0, 0, 0, 0.4)
+            head._line = Rectangle(pos=head.pos, size=(head.width, dp(1)))
+        head.bind(pos=lambda w, p: setattr(w._bg, "pos", p) or setattr(w._line, "pos", (p[0], p[1])))
+        head.bind(size=lambda w, s: (setattr(w._bg, "size", s), setattr(w._line, "size", (s[0], dp(1)))))
+        from kivy.factory import Factory
+        title = Label(text=tr(app.lang, "title"), bold=True, font_size="20sp",
+                      size_hint_x=None, width=dp(150), color=C_TEXT)
+        head.add_widget(title)
+        self.status = Label(text="—", size_hint_x=1, color=C_SUB)
         head.add_widget(self.status)
-        rb = Button(text=tr(app.lang, "refresh"), size_hint_x=None, width=dp(52))
+        rb = Factory.YButton(text=tr(app.lang, "refresh"), size_hint_x=None, width=dp(52))
         rb.bind(on_release=lambda *a: app.ctrl.scan())
-        ob = Button(text=tr(app.lang, "all_on"), size_hint_x=None, width=dp(76))
+        ob = Factory.YButton(text=tr(app.lang, "all_on"), size_hint_x=None, width=dp(82))
         ob.bind(on_release=lambda *a: app.ctrl.all_on())
-        fb = Button(text=tr(app.lang, "all_off"), size_hint_x=None, width=dp(76))
+        fb = Factory.YButton(text=tr(app.lang, "all_off"), size_hint_x=None, width=dp(82))
         fb.bind(on_release=lambda *a: app.ctrl.all_off())
         head.add_widget(rb); head.add_widget(ob); head.add_widget(fb)
         root.add_widget(head)
 
-        # liste des lampes
-        self.list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=6)
+        # liste
+        self.list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6),
+                                  padding=(dp(8), dp(8)))
         self.list_box.bind(minimum_height=self.list_box.setter("height"))
         sv = ScrollView(size_hint_y=1.0)
         sv.add_widget(self.list_box)
         root.add_widget(sv)
-        self.empty = Label(text=tr(app.lang, "no_bulbs"), color=(0.56, 0.64, 0.75, 1))
+        self.empty = Label(text=tr(app.lang, "no_bulbs"), color=C_SUB, size_hint_y=None, height=dp(40))
         root.add_widget(self.empty)
 
-        # barre du bas : add lamp + settings
-        bottom = BoxLayout(size_hint_y=None, height=dp(54), spacing=8)
-        addb = Button(text=tr(app.lang, "add_lamp"))
+        # barre du bas
+        bottom = BoxLayout(size_hint_y=None, height=dp(58), spacing=dp(8), padding=(dp(8), dp(8)))
+        addb = Factory.YButton(text=tr(app.lang, "add_lamp"))
         addb.bind(on_release=lambda *a: app.go("add"))
-        setb = Button(text=tr(app.lang, "settings"))
+        setb = Factory.YButton(text=tr(app.lang, "settings"))
         setb.bind(on_release=lambda *a: app.go("settings"))
         bottom.add_widget(addb); bottom.add_widget(setb)
         root.add_widget(bottom)
@@ -152,9 +345,10 @@ class MainScreen(Screen):
         app = self.app
         self.list_box.clear_widgets()
         cards = [c for c in app.ctrl.list_cards() if c["online"]]
-        for c in cards:
-            self.list_box.add_widget(BulbCard(app, c))
+        for i, c in enumerate(cards):
+            self.list_box.add_widget(BulbCard(app, c, index=i))
         self.empty.text = tr(app.lang, "no_bulbs") if not cards else ""
+        self.empty.height = dp(40) if not cards else 0
         self.status.text = f"{len(cards)} {tr(app.lang, 'lamps')}"
 
 
@@ -165,78 +359,90 @@ class DetailScreen(Screen):
         self.manager.current = "detail"
 
     def build(self, app):
+        from kivy.factory import Factory
         self.app = app
-        root = BoxLayout(orientation="vertical", padding=dp(10), spacing=dp(10))
-        top = BoxLayout(size_hint_y=None, height=dp(48), spacing=8)
-        back = Button(text=tr(app.lang, "back"), size_hint_x=None, width=dp(90))
+        self._syncing = False
+        root = BoxLayout(orientation="vertical", spacing=0)
+
+        top = BoxLayout(size_hint_y=None, height=dp(52), spacing=dp(8), padding=(dp(10), 0))
+        with top.canvas.before:
+            Color(*C_HEADER)
+            top._bg = Rectangle(pos=top.pos, size=top.size)
+        top.bind(pos=lambda w, p: setattr(w._bg, "pos", p), size=lambda w, s: setattr(w._bg, "size", s))
+        back = Factory.YButton(text=tr(app.lang, "back"), size_hint_x=None, width=dp(96))
         back.bind(on_release=lambda *a: app.go("main"))
         top.add_widget(back)
-        self.title = Label(text="", bold=True, font_size="18sp", color=(0.95, 0.95, 0.95, 1))
+        self.title = Label(text="", bold=True, font_size="18sp", color=C_TEXT)
         top.add_widget(self.title)
-        editb = Button(text="✏️", size_hint_x=None, width=dp(48))
+        editb = Factory.YButton(text="✏️", size_hint_x=None, width=dp(48))
         editb.bind(on_release=lambda *a: self.start_edit())
         top.add_widget(editb)
         root.add_widget(top)
 
-        self.sub = Label(text="", color=(0.56, 0.64, 0.75, 1), size_hint_y=None, height=dp(30))
-        root.add_widget(self.sub)
+        sv = ScrollView(size_hint_y=1.0)
+        col = BoxLayout(orientation="vertical", spacing=dp(10), padding=dp(12),
+                        size_hint_y=None)
+        col.bind(minimum_height=col.setter("height"))
+        sv.add_widget(col)
+        root.add_widget(sv)
+        self.add_widget(root)
+        self._col = col
 
-        # édition du nom (cachée par défaut)
-        self.edit_box = BoxLayout(size_hint_y=None, height=dp(44), spacing=6)
+        self.sub = Label(text="", color=C_SUB, size_hint_y=None, height=dp(26), halign="left")
+        col.add_widget(self.sub)
+
+        self.edit_box = BoxLayout(size_hint_y=None, height=0, spacing=dp(6), opacity=0)
         self.name_input = TextInput(multiline=False, size_hint_x=1)
-        saveb = Button(text=tr(app.lang, "save"), size_hint_x=None, width=dp(70))
+        saveb = Factory.YButton(text=tr(app.lang, "save"), size_hint_x=None, width=dp(76))
         saveb.bind(on_release=lambda *a: self.save_name())
         self.edit_box.add_widget(self.name_input); self.edit_box.add_widget(saveb)
-        self.edit_box.height = 0
-        self.edit_box.opacity = 0
-        root.add_widget(self.edit_box)
+        col.add_widget(self.edit_box)
 
-        self._syncing = False  # guard : évite la boucle refresh -> bind -> commande
-        prow = BoxLayout(size_hint_y=None, height=dp(48), spacing=8)
-        prow.add_widget(Label(text=tr(app.lang, "power"), size_hint_x=0.35,
-                              color=(0.85, 0.85, 0.85, 1)))
+        prow = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+        prow.add_widget(Label(text=tr(app.lang, "power"), size_hint_x=0.35, color=C_TEXT))
         self.power_sw = Switch(size_hint_x=0.65)
         self.power_sw.bind(active=lambda s, v: self._on_power(v))
         prow.add_widget(self.power_sw)
-        root.add_widget(prow)
+        col.add_widget(prow)
 
-        root.add_widget(Label(text=tr(app.lang, "brightness"), size_hint_y=None, height=dp(26),
-                              color=(0.85, 0.85, 0.85, 1)))
-        self.bright = Slider(min=1, max=100, value=50, size_hint_y=None, height=dp(40))
+        col.add_widget(Label(text=tr(app.lang, "brightness"), size_hint_y=None, height=dp(24),
+                              color=C_TEXT, halign="left"))
+        self.bright = Slider(min=1, max=100, value=50, size_hint_y=None, height=dp(44))
         self._bright_ev = None
         self.bright.bind(value=lambda s, v: self._debounce_bright(v))
-        root.add_widget(self.bright)
-        self.bright_lbl = Label(text="50%", size_hint_y=None, height=dp(24),
-                                color=(0.56, 0.64, 0.75, 1))
-        root.add_widget(self.bright_lbl)
+        col.add_widget(self.bright)
+        self.bright_lbl = Label(text="50%", size_hint_y=None, height=dp(22), color=C_SUB)
+        col.add_widget(self.bright_lbl)
 
-        root.add_widget(Label(text=tr(app.lang, "color"), size_hint_y=None, height=dp(26),
-                              color=(0.85, 0.85, 0.85, 1)))
-        colors = BoxLayout(size_hint_y=None, height=dp(44), spacing=6)
+        col.add_widget(Label(text=tr(app.lang, "color"), size_hint_y=None, height=dp(24),
+                              color=C_TEXT, halign="left"))
+        wheel_path = wheel_png(os.path.join(yeelume.CONFIG_DIR, "wheel.png"))
+        self.wheel = ColorWheel(wheel_path, size_hint=(None, None), size=(dp(230), dp(230)))
+        self.wheel.on_pick = lambda hx: app.ctrl.set_color(self.host, hx)
+        wheel_box = BoxLayout(size_hint_y=None, height=dp(230))
+        wheel_box.add_widget(Label(size_hint_x=1))
+        wheel_box.add_widget(self.wheel)
+        wheel_box.add_widget(Label(size_hint_x=1))
+        col.add_widget(wheel_box)
+
+        dots = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
         for hx in PRESET_COLORS:
-            b = Button(text="", background_color=(*(self._hex(hx)), 1))
-            b.bind(on_release=lambda *a, c=hx: app.ctrl.set_color(self.host, c))
-            colors.add_widget(b)
-        root.add_widget(colors)
+            dots.add_widget(ColorDot(hx, lambda h=hx: app.ctrl.set_color(self.host, h)))
+        col.add_widget(dots)
 
-        root.add_widget(Label(text=tr(app.lang, "ct") + " (K)", size_hint_y=None, height=dp(26),
-                              color=(0.85, 0.85, 0.85, 1)))
-        self.ct = Slider(min=1700, max=6500, value=2700, step=50, size_hint_y=None, height=dp(40))
+        col.add_widget(Label(text=tr(app.lang, "ct") + " (K)", size_hint_y=None, height=dp(24),
+                              color=C_TEXT, halign="left"))
+        self.ct = CTSlider(value=2700, size_hint_y=None, height=dp(44))
         self._ct_ev = None
         self.ct.bind(value=lambda s, v: self._debounce_ct(v))
-        root.add_widget(self.ct)
-        self.ct_lbl = Label(text="2700K", size_hint_y=None, height=dp(24),
-                            color=(0.56, 0.64, 0.75, 1))
-        root.add_widget(self.ct_lbl)
-
-        root.add_widget(Label(text="", size_hint_y=1))  # ressort
-        self.add_widget(root)
+        col.add_widget(self.ct)
+        self.ct_lbl = Label(text="2700K", size_hint_y=None, height=dp(22), color=C_SUB)
+        col.add_widget(self.ct_lbl)
         return root
 
-    @staticmethod
-    def _hex(hx):
-        v = int(hx.lstrip("#"), 16)
-        return ((v >> 16) / 255.0, ((v >> 8) & 0xFF) / 255.0, (v & 0xFF) / 255.0)
+    def _on_power(self, v):
+        if not self._syncing:
+            self.app.ctrl.set_power(self.host, v)
 
     def _debounce_bright(self, v):
         if self._syncing:
@@ -257,17 +463,13 @@ class DetailScreen(Screen):
     def start_edit(self):
         c = self.app.ctrl.card(self.host) or {}
         self.name_input.text = c.get("name", "")
-        self.edit_box.height = 44
+        self.edit_box.height = dp(44)
         self.edit_box.opacity = 1
 
     def save_name(self):
         self.app.ctrl.rename(self.host, self.name_input.text)
         self.edit_box.height = 0
         self.edit_box.opacity = 0
-
-    def _on_power(self, v):
-        if not self._syncing:
-            self.app.ctrl.set_power(self.host, v)
 
     def refresh(self):
         app = self.app
@@ -279,6 +481,8 @@ class DetailScreen(Screen):
             self.power_sw.active = bool(c.get("power"))
             self.bright.value = c.get("bright") or 50
             self.ct.value = c.get("ct") or 2700
+            if c.get("hex"):
+                self.wheel.set_center(c["hex"])
         finally:
             self._syncing = False
         self.bright_lbl.text = f"{c.get('bright') or 50}%"
@@ -287,18 +491,21 @@ class DetailScreen(Screen):
 
 class SettingsScreen(Screen):
     def build(self, app):
+        from kivy.factory import Factory
         self.app = app
-        root = BoxLayout(orientation="vertical", padding=dp(10), spacing=dp(10))
-        top = BoxLayout(size_hint_y=None, height=dp(48), spacing=8)
-        back = Button(text=tr(app.lang, "back"), size_hint_x=None, width=dp(90))
+        root = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(10))
+        top = BoxLayout(size_hint_y=None, height=dp(52), spacing=dp(8))
+        with top.canvas.before:
+            Color(*C_HEADER)
+            top._bg = Rectangle(pos=top.pos, size=top.size)
+        top.bind(pos=lambda w, p: setattr(w._bg, "pos", p), size=lambda w, s: setattr(w._bg, "size", s))
+        back = Factory.YButton(text=tr(app.lang, "back"), size_hint_x=None, width=dp(96))
         back.bind(on_release=lambda *a: app.go("main"))
         top.add_widget(back)
-        top.add_widget(Label(text=tr(app.lang, "settings"), bold=True, font_size="18sp",
-                             color=(0.95, 0.95, 0.95, 1)))
+        top.add_widget(Label(text=tr(app.lang, "settings"), bold=True, font_size="18sp", color=C_TEXT))
         root.add_widget(top)
-        row = BoxLayout(size_hint_y=None, height=dp(48), spacing=8)
-        row.add_widget(Label(text=tr(app.lang, "language"), size_hint_x=0.4,
-                             color=(0.85, 0.85, 0.85, 1)))
+        row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+        row.add_widget(Label(text=tr(app.lang, "language"), size_hint_x=0.4, color=C_TEXT))
         self.spinner = Spinner(text="English" if app.lang == "en" else "Français",
                                values=("English", "Français"), size_hint_x=0.6)
         self.spinner.bind(text=lambda s, v: app.set_language("en" if v == "English" else "fr"))
@@ -311,18 +518,22 @@ class SettingsScreen(Screen):
 
 class AddScreen(Screen):
     def build(self, app):
+        from kivy.factory import Factory
         self.app = app
-        root = BoxLayout(orientation="vertical", padding=dp(10), spacing=dp(10))
-        top = BoxLayout(size_hint_y=None, height=dp(48), spacing=8)
-        back = Button(text=tr(app.lang, "back"), size_hint_x=None, width=dp(90))
+        root = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(10))
+        top = BoxLayout(size_hint_y=None, height=dp(52), spacing=dp(8))
+        with top.canvas.before:
+            Color(*C_HEADER)
+            top._bg = Rectangle(pos=top.pos, size=top.size)
+        top.bind(pos=lambda w, p: setattr(w._bg, "pos", p), size=lambda w, s: setattr(w._bg, "size", s))
+        back = Factory.YButton(text=tr(app.lang, "back"), size_hint_x=None, width=dp(96))
         back.bind(on_release=lambda *a: app.go("main"))
         top.add_widget(back)
-        top.add_widget(Label(text=tr(app.lang, "add_lamp"), bold=True, font_size="18sp",
-                             color=(0.95, 0.95, 0.95, 1)))
+        top.add_widget(Label(text=tr(app.lang, "add_lamp"), bold=True, font_size="18sp", color=C_TEXT))
         root.add_widget(top)
-        root.add_widget(Label(text=tr(app.lang, "add_hint"), color=(0.75, 0.78, 0.82, 1),
-                              size_hint_y=None, height=dp(120)))
-        scan = Button(text=tr(app.lang, "scan_lan"), size_hint_y=None, height=dp(52))
+        root.add_widget(Label(text=tr(app.lang, "add_hint"), color=C_SUB,
+                              size_hint_y=None, height=dp(110)))
+        scan = Factory.YButton(text=tr(app.lang, "scan_lan"), size_hint_y=None, height=dp(52))
         scan.bind(on_release=lambda *a: app.ctrl.scan())
         root.add_widget(scan)
         root.add_widget(Label(text="", size_hint_y=1))
@@ -372,7 +583,6 @@ class YeeLumeApp(App):
         cfg = load_config()
         cfg["language"] = lang
         save_config(cfg)
-        # re-render les écrans avec la nouvelle langue
         self.sm.clear_widgets()
         self.main_scr = MainScreen(name="main"); self.main_scr.build(self)
         self.detail_scr = DetailScreen(name="detail"); self.detail_scr.build(self)

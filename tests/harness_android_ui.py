@@ -44,10 +44,10 @@ assert len(cards) == 3, len(cards)
 # --- clic sur la pastille de la 1ère carte -> toggle power ---
 card0 = cards[-1]  # children inversés
 host = card0.host
-dot = card0.children[1]      # BoxLayout: [dot, body] -> children[1] est le dot (ordre d'ajout inversé)
-body = card0.children[0]
+dot = [c for c in card0.children if isinstance(c, main.DotButton)][0]
+body = [c for c in card0.children if not isinstance(c, main.DotButton)][0]
 before = app.ctrl.card(host)["power"]
-dot.dispatch("on_release")
+dot.on_release_cb()
 t0 = time.time()
 while app.ctrl.card(host)["power"] == before and time.time() - t0 < 5:
     time.sleep(0.1)
