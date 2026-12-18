@@ -46,6 +46,10 @@ python3 yeelight_qml.py        # GUI app (or launch "YeeLume" from the menu / th
 
 A reset lamp broadcasts an open AP `yeelink-light-*` (reset = 5× on/off). Fully local, via miIO (UDP 54321):
 
+In the GUI: **＋ Add a lamp** button (bulbs tab) opens a wizard that does all of this for you.
+
+Or from the CLI:
+
 ```bash
 yeelight aps                                  # list setup-mode APs
 yeelight join-ap yeelink-light-colorX_miap1234   # connect this PC to the lamp's AP (nmcli)

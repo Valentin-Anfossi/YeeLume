@@ -101,6 +101,10 @@ ApplicationWindow {
         function onScanFinished() { root.refreshInfo() }
         function onRoomsChanged() { root.refreshRooms() }
         function onLanguageChanged() { root.langVersion++ }
+        function onProvAps(list) { provDialog.aps = list }
+        function onProvLog(s) { provDialog.log += s + "\n" }
+        function onProvDone(ok, msg) { provDialog.log += (ok ? "✓ " : "✗ ") + msg + "\n" }
+        function onProvBusy(b) { provDialog.busy = b }
     }
 
     // envois throttlés pendant les drags
@@ -331,6 +335,13 @@ ApplicationWindow {
                     visible: !root.settingsMode && root.tab === "rooms"
                     text: tr("new_room")
                     onClicked: root.openRoomDialog("", "🚪", [])
+                }
+
+                Button {
+                    Layout.fillWidth: true
+                    visible: !root.settingsMode && root.tab === "bulbs"
+                    text: tr("add_lamp")
+                    onClicked: provDialog.open()
                 }
 
                 // ----- catégories de settings (colonne de gauche en mode settings) -----
@@ -627,6 +638,89 @@ ApplicationWindow {
                 }
 
                 Item { Layout.fillHeight: true }
+            }
+        }
+    }
+
+    // ---------- wizard provisioning (lampe reset) ----------
+    Dialog {
+        id: provDialog
+        modal: true
+        title: tr("prov_title")
+        width: 480
+        anchors.centerIn: parent
+        property var aps: []
+        property string log: ""
+        property bool busy: false
+        property int sel: -1
+
+        onOpened: { aps = []; log = ""; sel = -1; busy = false }
+
+        ColumnLayout {
+            width: parent.width
+            spacing: 8
+            Label {
+                Layout.fillWidth: true
+                text: tr("prov_hint"); wrapMode: Text.WordWrap
+                color: "#8fa3bf"; font.pixelSize: 12
+            }
+            Label {
+                Layout.fillWidth: true
+                text: tr("prov_note"); wrapMode: Text.WordWrap
+                color: "#e0a060"; font.pixelSize: 12
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Button {
+                    text: tr("prov_scan")
+                    enabled: !provDialog.busy
+                    onClicked: backend.scanAps()
+                }
+                Label { text: provDialog.busy ? "…" : ""; color: "#8fa3bf" }
+                Item { Layout.fillWidth: true }
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(110, Math.max(30, 28 * provDialog.aps.length))
+                clip: true
+                model: provDialog.aps
+                delegate: Rectangle {
+                    required property string modelData
+                    required property int index
+                    width: ListView.view.width; height: 28; radius: 6
+                    color: provDialog.sel === index ? "#2b3a55" : "transparent"
+                    Label { anchors.centerIn: parent; text: modelData; color: "#eeeeee" }
+                    MouseArea { anchors.fill: parent; onClicked: provDialog.sel = index }
+                }
+                Label {
+                    visible: provDialog.aps.length === 0 && !provDialog.busy
+                    anchors.centerIn: parent
+                    text: tr("prov_no_ap"); color: "#8fa3bf"; font.pixelSize: 11
+                    horizontalAlignment: Text.AlignHCenter; width: parent.width
+                }
+            }
+            Button {
+                text: tr("prov_join")
+                enabled: provDialog.sel >= 0 && !provDialog.busy
+                onClicked: backend.joinAp(provDialog.aps[provDialog.sel])
+            }
+            TextField { id: provSsid; Layout.fillWidth: true; placeholderText: tr("prov_ssid") }
+            TextField { id: provPsk; Layout.fillWidth: true; placeholderText: tr("prov_psk"); echoMode: TextInput.Password }
+            TextField { id: provReconn; Layout.fillWidth: true; placeholderText: tr("prov_reconnect_ph") }
+            Button {
+                text: tr("prov_start")
+                enabled: !provDialog.busy && provSsid.text.trim().length > 0
+                onClicked: backend.runOnboard(provSsid.text.trim(), provPsk.text, provReconn.text.trim())
+            }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 110
+                clip: true
+                Label {
+                    text: provDialog.log; wrapMode: Text.WordWrap
+                    color: "#8fa3bf"; font.pixelSize: 11
+                    width: provDialog.width - 24
+                }
             }
         }
     }

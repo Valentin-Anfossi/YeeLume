@@ -72,6 +72,20 @@ TRANSLATIONS = {
         "ct_set": "{name} → {k} K", "ct_emulated": "{name} → {k} K (émulé en RGB #{c})",
         "flow_on": "{name} → flow ON", "flow_off": "{name} → flow OFF",
         "lang_saved": "Langue enregistrée : {lang}",
+        "add_lamp": "＋ Ajouter une lampe",
+        "prov_title": "Ajouter une lampe (provisionnement WiFi)",
+        "prov_hint": "Reset la lampe (5× on/off) pour qu'elle diffuse un WiFi « yeelink-* », puis scanne.",
+        "prov_note": "⚠️ Se connecter à l'AP de la lampe coupe ton WiFi temporairement.",
+        "prov_scan": "Scanner les AP", "prov_no_ap": "Aucun AP yeelink trouvé — la lampe est-elle en mode setup ?",
+        "prov_join": "Se connecter à cet AP",
+        "prov_ssid": "Nom de TON WiFi (SSID)", "prov_psk": "Mot de passe WiFi",
+        "prov_reconnect_ph": "Connexion WiFi à réactiver après (nmcli, optionnel)",
+        "prov_start": "Provisionner",
+        "prov_joining": "→ connexion à l'AP « {ssid} »…",
+        "prov_joined": "✓ connecté à l'AP de la lampe (IP estimée: {ip})",
+        "prov_running": "→ handshake miIO vers {ip}:54321…",
+        "prov_reconnected": "✓ reconnecté à « {name} »",
+        "prov_done_ok": "Lampe provisionnée et LAN Control activé ! Scan du réseau…",
     },
     "en": {
         "search": "🔍 Search", "all_on": "All ON", "all_off": "All OFF",
@@ -99,6 +113,20 @@ TRANSLATIONS = {
         "ct_set": "{name} → {k} K", "ct_emulated": "{name} → {k} K (emulated as RGB #{c})",
         "flow_on": "{name} → flow ON", "flow_off": "{name} → flow OFF",
         "lang_saved": "Language saved: {lang}",
+        "add_lamp": "＋ Add a lamp",
+        "prov_title": "Add a lamp (WiFi provisioning)",
+        "prov_hint": "Factory-reset the lamp (5× on/off) until it broadcasts a « yeelink-* » WiFi, then scan.",
+        "prov_note": "⚠️ Connecting to the lamp's AP drops your WiFi temporarily.",
+        "prov_scan": "Scan APs", "prov_no_ap": "No yeelink AP found — is the lamp in setup mode?",
+        "prov_join": "Connect to this AP",
+        "prov_ssid": "Your WiFi name (SSID)", "prov_psk": "WiFi password",
+        "prov_reconnect_ph": "WiFi connection to restore afterwards (nmcli, optional)",
+        "prov_start": "Provision",
+        "prov_joining": "→ connecting to AP « {ssid} »…",
+        "prov_joined": "✓ connected to the lamp's AP (estimated IP: {ip})",
+        "prov_running": "→ miIO handshake to {ip}:54321…",
+        "prov_reconnected": "✓ reconnected to « {name} »",
+        "prov_done_ok": "Lamp provisioned, LAN Control ON! Scanning network…",
     },
 }
 
@@ -192,6 +220,11 @@ class Backend(QObject):
     scanStarted = Signal()
     scanFinished = Signal()
     roomsChanged = Signal()
+    # provisioning wizard
+    provAps = Signal("QVariantList")
+    provLog = Signal(str)
+    provDone = Signal(bool, str)
+    provBusy = Signal(bool)
 
     def __init__(self):
         super().__init__()
@@ -243,6 +276,14 @@ class Backend(QObject):
                 self._attach_bulb(item[1])
             elif kind == "found":
                 self._apply_found(item)
+            elif kind == "aps":
+                self.provAps.emit(item[1])
+            elif kind == "prov_log":
+                self.provLog.emit(item[1])
+            elif kind == "prov_done":
+                self.provDone.emit(item[1], item[2])
+            elif kind == "prov_busy":
+                self.provBusy.emit(item[1])
         # 2) détecte les changements de props (notifications + get_props) et émet dataChanged
         for i, rec in enumerate(self.model._rows):
             b = rec["bulb"]
@@ -428,6 +469,68 @@ class Backend(QObject):
             for b in found:
                 b.close()
         threading.Thread(target=work, daemon=True).start()
+
+    # ---------- provisioning wizard (lampe reset, softAP) ----------
+
+    def _prov_thread(self, fn):
+        def work():
+            self._notify_q.put(("prov_busy", True))
+            try:
+                fn()
+            except Exception as e:
+                self._notify_q.put(("prov_log", f"✗ {e}"))
+                self._notify_q.put(("prov_done", False, str(e)))
+            finally:
+                self._notify_q.put(("prov_busy", False))
+        threading.Thread(target=work, daemon=True).start()
+
+    @Slot()
+    def scanAps(self):
+        import provision
+        def work():
+            try:
+                aps = provision.scan_aps(log=lambda m: None)
+                self._notify_q.put(("aps", aps))
+            except Exception as e:
+                self._notify_q.put(("prov_log", f"✗ {e}"))
+        self._prov_thread(work)
+
+    @Slot(str)
+    def joinAp(self, ssid):
+        import provision, miio, time as _t
+        def work():
+            self._notify_q.put(("prov_log", self._tr("prov_joining", ssid=ssid)))
+            provision.join_ap(ssid)
+            _t.sleep(1.5)
+            self._setup_ip = miio.guess_setup_ip()
+            self._notify_q.put(("prov_log", self._tr("prov_joined", ip=self._setup_ip)))
+        self._prov_thread(work)
+
+    @Slot(str, str, str)
+    def runOnboard(self, ssid, psk, reconnect):
+        import provision, miio
+        def work():
+            ip = getattr(self, "_setup_ip", None) or miio.guess_setup_ip()
+            self._notify_q.put(("prov_log", self._tr("prov_running", ip=ip)))
+            device_id, _token = provision.onboard(
+                ip, ssid, psk, lan_control=True,
+                log=lambda m: self._notify_q.put(("prov_log", m)))
+            if reconnect:
+                provision.reconnect(reconnect)
+                self._notify_q.put(("prov_log", self._tr("prov_reconnected", name=reconnect)))
+            self._notify_q.put(("prov_done", True, self._tr("prov_done_ok")))
+            self.discover()   # la lampe rejoint le réseau → on la scanne
+        self._prov_thread(work)
+
+    @Slot(str, str, bool, result=bool)
+    def lanctl(self, ip, device_id, on):
+        import provision
+        try:
+            token = provision.load_token(device_id)
+            return provision.lan_control(ip, token, on, log=lambda m: None)
+        except Exception as e:
+            self._notify_q.put(("status", f"lanctl: {e}"))
+            return False
 
     @Slot(int, bool)
     def setPower(self, row, on):
