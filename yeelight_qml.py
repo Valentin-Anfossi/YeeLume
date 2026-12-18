@@ -172,6 +172,8 @@ def display_hex(p):
     la température (Kelvin→RGB), sinon on prend le rgb brut."""
     if _int_or(p.get("color_mode"), 0) == 1:
         ct = _int_or(p.get("ct"), 4000)
+        if str(p.get("model") or "").startswith("strip"):
+            ct += Backend.STRIP_CT_OFFSET_K   # même décalage que l'émulation d'envoi
         r, g, b = Backend._kelvin_to_rgb(ct)
         return f"#{r:02X}{g:02X}{b:02X}"
     v = p.get("rgb")
@@ -390,6 +392,10 @@ class Backend(QObject):
         return rec, b
 
     # ---------- émulation température pour les strips (RGB only) ----------
+
+    # les strips rendent trop "chaud" à K égal : on décale de +1000 K pour que
+    # la couleur émulée matche visuellement les ampoules color/colora
+    STRIP_CT_OFFSET_K = 1000
 
     @staticmethod
     def _kelvin_to_rgb(k):
@@ -662,7 +668,8 @@ class Backend(QObject):
             model = (b.props.get("model") or "")
             if model.startswith("strip"):
                 # les strips n'ont pas de mode blanc/CT : on émule par une couleur RGB
-                r, g, bb = self._kelvin_to_rgb(k)
+                # (avec décalage +1000 K, sinon le strip paraît trop chaud vs les autres)
+                r, g, bb = self._kelvin_to_rgb(k + self.STRIP_CT_OFFSET_K)
                 val = (r << 16) | (g << 8) | bb
                 self._pool.submit(self._safe, lambda: b.rgb(val, effect="smooth", duration=400),
                                   self._tr("ct_emulated", name=rec["name"], k=k, c=f"{val:06X}"))

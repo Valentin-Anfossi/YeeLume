@@ -24,7 +24,7 @@ def dump():
     idx0 = backend.model.index(0, 0)
     idx2 = backend.model.index(2, 0)
     print(f"[{time.time()-t0:5.1f}s] color .1: ct={s1['ct']} | info ct={info0['ct']} hex={info0['hex']} (attendu ct=2700 hex=#FFA757) | model hex={backend.model.data(idx0, HEX_ROLE)}", flush=True)
-    print(f"[{time.time()-t0:5.1f}s] strip .3: ct={s3['ct']} rgb={s3['rgb']} | info ct={info2['ct']} hex={info2['hex']} (attendu ct=2700 hex=#FFA757) | model hex={backend.model.data(idx2, HEX_ROLE)}", flush=True)
+    print(f"[{time.time()-t0:5.1f}s] strip .3: ct={s3['ct']} rgb={s3['rgb']} | info ct={info2['ct']} hex={info2['hex']} (émulation strip: rgb de ct+1000K attendu) | model hex={backend.model.data(idx2, HEX_ROLE)}", flush=True)
     app.quit()
 
 def check():
