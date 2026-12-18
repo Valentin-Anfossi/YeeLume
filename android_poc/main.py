@@ -24,6 +24,7 @@ from kivy.uix.slider import Slider
 from kivy.uix.spinner import Spinner
 from kivy.uix.switch import Switch
 from kivy.uix.textinput import TextInput
+from kivy.metrics import dp
 
 from controller import BulbController
 from yeelume import load_config, save_config
@@ -69,7 +70,7 @@ def tr(lang, key):
 class DotButton(Button):
     """Pastille lumineuse cliquable : or + halo quand allumée, grise sinon."""
     def __init__(self, on, **kw):
-        super().__init__(size_hint=(None, None), size=(46, 46),
+        super().__init__(size_hint=(None, None), size=(dp(46), dp(46)),
                          background_color=(0, 0, 0, 0), **kw)
         self.on = on
         with self.canvas.before:
@@ -92,7 +93,7 @@ class DotButton(Button):
 class BulbCard(BoxLayout):
     """Ligne de la liste : pastille (toggle on/off) + corps (ouvre la lightcard)."""
     def __init__(self, app, card, **kw):
-        super().__init__(size_hint_y=None, height=64, spacing=6, padding=(8, 4), **kw)
+        super().__init__(size_hint_y=None, height=dp(64), spacing=6, padding=(dp(8), dp(4)), **kw)
         self.app = app
         self.host = card["host"]
         self.card = card
@@ -110,19 +111,19 @@ class BulbCard(BoxLayout):
 class MainScreen(Screen):
     def build(self, app):
         self.app = app
-        root = BoxLayout(orientation="vertical", padding=8, spacing=8)
+        root = BoxLayout(orientation="vertical", padding=dp(8), spacing=dp(8))
 
         # header : titre à gauche, status + refresh/all on/all off à droite
-        head = BoxLayout(size_hint_y=None, height=52, spacing=6)
+        head = BoxLayout(size_hint_y=None, height=dp(52), spacing=6)
         head.add_widget(Label(text=tr(app.lang, "title"), bold=True, font_size="20sp",
-                              size_hint_x=None, width=150, color=(0.95, 0.95, 0.95, 1)))
+                              size_hint_x=None, width=dp(150), color=(0.95, 0.95, 0.95, 1)))
         self.status = Label(text="—", size_hint_x=1, color=(0.56, 0.64, 0.75, 1))
         head.add_widget(self.status)
-        rb = Button(text=tr(app.lang, "refresh"), size_hint_x=None, width=52)
+        rb = Button(text=tr(app.lang, "refresh"), size_hint_x=None, width=dp(52))
         rb.bind(on_release=lambda *a: app.ctrl.scan())
-        ob = Button(text=tr(app.lang, "all_on"), size_hint_x=None, width=76)
+        ob = Button(text=tr(app.lang, "all_on"), size_hint_x=None, width=dp(76))
         ob.bind(on_release=lambda *a: app.ctrl.all_on())
-        fb = Button(text=tr(app.lang, "all_off"), size_hint_x=None, width=76)
+        fb = Button(text=tr(app.lang, "all_off"), size_hint_x=None, width=dp(76))
         fb.bind(on_release=lambda *a: app.ctrl.all_off())
         head.add_widget(rb); head.add_widget(ob); head.add_widget(fb)
         root.add_widget(head)
@@ -137,7 +138,7 @@ class MainScreen(Screen):
         root.add_widget(self.empty)
 
         # barre du bas : add lamp + settings
-        bottom = BoxLayout(size_hint_y=None, height=54, spacing=8)
+        bottom = BoxLayout(size_hint_y=None, height=dp(54), spacing=8)
         addb = Button(text=tr(app.lang, "add_lamp"))
         addb.bind(on_release=lambda *a: app.go("add"))
         setb = Button(text=tr(app.lang, "settings"))
@@ -165,25 +166,25 @@ class DetailScreen(Screen):
 
     def build(self, app):
         self.app = app
-        root = BoxLayout(orientation="vertical", padding=10, spacing=10)
-        top = BoxLayout(size_hint_y=None, height=48, spacing=8)
-        back = Button(text=tr(app.lang, "back"), size_hint_x=None, width=90)
+        root = BoxLayout(orientation="vertical", padding=dp(10), spacing=dp(10))
+        top = BoxLayout(size_hint_y=None, height=dp(48), spacing=8)
+        back = Button(text=tr(app.lang, "back"), size_hint_x=None, width=dp(90))
         back.bind(on_release=lambda *a: app.go("main"))
         top.add_widget(back)
         self.title = Label(text="", bold=True, font_size="18sp", color=(0.95, 0.95, 0.95, 1))
         top.add_widget(self.title)
-        editb = Button(text="✏️", size_hint_x=None, width=48)
+        editb = Button(text="✏️", size_hint_x=None, width=dp(48))
         editb.bind(on_release=lambda *a: self.start_edit())
         top.add_widget(editb)
         root.add_widget(top)
 
-        self.sub = Label(text="", color=(0.56, 0.64, 0.75, 1), size_hint_y=None, height=30)
+        self.sub = Label(text="", color=(0.56, 0.64, 0.75, 1), size_hint_y=None, height=dp(30))
         root.add_widget(self.sub)
 
         # édition du nom (cachée par défaut)
-        self.edit_box = BoxLayout(size_hint_y=None, height=44, spacing=6)
+        self.edit_box = BoxLayout(size_hint_y=None, height=dp(44), spacing=6)
         self.name_input = TextInput(multiline=False, size_hint_x=1)
-        saveb = Button(text=tr(app.lang, "save"), size_hint_x=None, width=70)
+        saveb = Button(text=tr(app.lang, "save"), size_hint_x=None, width=dp(70))
         saveb.bind(on_release=lambda *a: self.save_name())
         self.edit_box.add_widget(self.name_input); self.edit_box.add_widget(saveb)
         self.edit_box.height = 0
@@ -191,7 +192,7 @@ class DetailScreen(Screen):
         root.add_widget(self.edit_box)
 
         self._syncing = False  # guard : évite la boucle refresh -> bind -> commande
-        prow = BoxLayout(size_hint_y=None, height=48, spacing=8)
+        prow = BoxLayout(size_hint_y=None, height=dp(48), spacing=8)
         prow.add_widget(Label(text=tr(app.lang, "power"), size_hint_x=0.35,
                               color=(0.85, 0.85, 0.85, 1)))
         self.power_sw = Switch(size_hint_x=0.65)
@@ -199,32 +200,32 @@ class DetailScreen(Screen):
         prow.add_widget(self.power_sw)
         root.add_widget(prow)
 
-        root.add_widget(Label(text=tr(app.lang, "brightness"), size_hint_y=None, height=26,
+        root.add_widget(Label(text=tr(app.lang, "brightness"), size_hint_y=None, height=dp(26),
                               color=(0.85, 0.85, 0.85, 1)))
-        self.bright = Slider(min=1, max=100, value=50, size_hint_y=None, height=40)
+        self.bright = Slider(min=1, max=100, value=50, size_hint_y=None, height=dp(40))
         self._bright_ev = None
         self.bright.bind(value=lambda s, v: self._debounce_bright(v))
         root.add_widget(self.bright)
-        self.bright_lbl = Label(text="50%", size_hint_y=None, height=24,
+        self.bright_lbl = Label(text="50%", size_hint_y=None, height=dp(24),
                                 color=(0.56, 0.64, 0.75, 1))
         root.add_widget(self.bright_lbl)
 
-        root.add_widget(Label(text=tr(app.lang, "color"), size_hint_y=None, height=26,
+        root.add_widget(Label(text=tr(app.lang, "color"), size_hint_y=None, height=dp(26),
                               color=(0.85, 0.85, 0.85, 1)))
-        colors = BoxLayout(size_hint_y=None, height=44, spacing=6)
+        colors = BoxLayout(size_hint_y=None, height=dp(44), spacing=6)
         for hx in PRESET_COLORS:
             b = Button(text="", background_color=(*(self._hex(hx)), 1))
             b.bind(on_release=lambda *a, c=hx: app.ctrl.set_color(self.host, c))
             colors.add_widget(b)
         root.add_widget(colors)
 
-        root.add_widget(Label(text=tr(app.lang, "ct") + " (K)", size_hint_y=None, height=26,
+        root.add_widget(Label(text=tr(app.lang, "ct") + " (K)", size_hint_y=None, height=dp(26),
                               color=(0.85, 0.85, 0.85, 1)))
-        self.ct = Slider(min=1700, max=6500, value=2700, step=50, size_hint_y=None, height=40)
+        self.ct = Slider(min=1700, max=6500, value=2700, step=50, size_hint_y=None, height=dp(40))
         self._ct_ev = None
         self.ct.bind(value=lambda s, v: self._debounce_ct(v))
         root.add_widget(self.ct)
-        self.ct_lbl = Label(text="2700K", size_hint_y=None, height=24,
+        self.ct_lbl = Label(text="2700K", size_hint_y=None, height=dp(24),
                             color=(0.56, 0.64, 0.75, 1))
         root.add_widget(self.ct_lbl)
 
@@ -287,15 +288,15 @@ class DetailScreen(Screen):
 class SettingsScreen(Screen):
     def build(self, app):
         self.app = app
-        root = BoxLayout(orientation="vertical", padding=10, spacing=10)
-        top = BoxLayout(size_hint_y=None, height=48, spacing=8)
-        back = Button(text=tr(app.lang, "back"), size_hint_x=None, width=90)
+        root = BoxLayout(orientation="vertical", padding=dp(10), spacing=dp(10))
+        top = BoxLayout(size_hint_y=None, height=dp(48), spacing=8)
+        back = Button(text=tr(app.lang, "back"), size_hint_x=None, width=dp(90))
         back.bind(on_release=lambda *a: app.go("main"))
         top.add_widget(back)
         top.add_widget(Label(text=tr(app.lang, "settings"), bold=True, font_size="18sp",
                              color=(0.95, 0.95, 0.95, 1)))
         root.add_widget(top)
-        row = BoxLayout(size_hint_y=None, height=48, spacing=8)
+        row = BoxLayout(size_hint_y=None, height=dp(48), spacing=8)
         row.add_widget(Label(text=tr(app.lang, "language"), size_hint_x=0.4,
                              color=(0.85, 0.85, 0.85, 1)))
         self.spinner = Spinner(text="English" if app.lang == "en" else "Français",
@@ -311,17 +312,17 @@ class SettingsScreen(Screen):
 class AddScreen(Screen):
     def build(self, app):
         self.app = app
-        root = BoxLayout(orientation="vertical", padding=10, spacing=10)
-        top = BoxLayout(size_hint_y=None, height=48, spacing=8)
-        back = Button(text=tr(app.lang, "back"), size_hint_x=None, width=90)
+        root = BoxLayout(orientation="vertical", padding=dp(10), spacing=dp(10))
+        top = BoxLayout(size_hint_y=None, height=dp(48), spacing=8)
+        back = Button(text=tr(app.lang, "back"), size_hint_x=None, width=dp(90))
         back.bind(on_release=lambda *a: app.go("main"))
         top.add_widget(back)
         top.add_widget(Label(text=tr(app.lang, "add_lamp"), bold=True, font_size="18sp",
                              color=(0.95, 0.95, 0.95, 1)))
         root.add_widget(top)
         root.add_widget(Label(text=tr(app.lang, "add_hint"), color=(0.75, 0.78, 0.82, 1),
-                              size_hint_y=None, height=120))
-        scan = Button(text=tr(app.lang, "scan_lan"), size_hint_y=None, height=52)
+                              size_hint_y=None, height=dp(120)))
+        scan = Button(text=tr(app.lang, "scan_lan"), size_hint_y=None, height=dp(52))
         scan.bind(on_release=lambda *a: app.ctrl.scan())
         root.add_widget(scan)
         root.add_widget(Label(text="", size_hint_y=1))
