@@ -15,7 +15,7 @@ version = 0.1
 requirements = python3,kivy
 # la lib yeelume.py + miio.py + miio_aes.py + controller.py sont embarquées via source.dir
 orientation = portrait
-fullscreen = 0
+fullscreen = 1
 # SDK/NDK installés manuellement (user-local) -> on les réutilise tels quels
 android.sdk_path = /home/vanfossi/android-sdk
 android.ndk_path = /home/vanfossi/.buildozer/android/platform/android-ndk-r28c

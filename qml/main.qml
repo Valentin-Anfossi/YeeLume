@@ -241,6 +241,11 @@ ApplicationWindow {
                                     border.color: power ? "#FFF7AE" : "#00000066"
                                     border.width: power ? 2 : 1
                                 }
+                                // clic sur la pastille = toggle on/off de la lampe
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: backend.togglePower(del.index)
+                                }
                             }
                             ColumnLayout {
                                 spacing: 2
