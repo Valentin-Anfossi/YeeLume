@@ -97,6 +97,8 @@ TRANSLATIONS = {
         "forget_tip": "Retirer de la liste", "forget_title": "Retirer « {n} » ?",
         "forget_msg": "La lampe « {n} » ({ip}) sera retirée de la liste et de ses rooms. Rien n'est changé sur la lampe elle-même.",
         "forgot": "« {n} » ({host}) retirée de la liste",
+        "migrated": "💡 « {n} » retrouvée : IP {old} → {new} (entrée migrée)",
+        "dup_name": "⚠️ nom « {n} » en double : {ips} — nettoie avec 🗑 si besoin",
     },
     "en": {
         "search": "🔍 Search", "all_on": "All ON", "all_off": "All OFF",
@@ -148,6 +150,8 @@ TRANSLATIONS = {
         "forget_tip": "Remove from list", "forget_title": "Remove « {n} »?",
         "forget_msg": "Lamp « {n} » ({ip}) will be removed from the list and its rooms. Nothing is changed on the lamp itself.",
         "forgot": "« {n} » ({host}) removed from the list",
+        "migrated": "💡 « {n} » found again: IP {old} → {new} (entry migrated)",
+        "dup_name": "⚠️ duplicate name « {n} »: {ips} — clean up with 🗑 if needed",
     },
 }
 
@@ -488,16 +492,49 @@ class Backend(QObject):
             cfg = load_config()
             found = discover(cfg.get("subnets", "auto"))
             known = {x["ip"]: x for x in cfg.get("bulbs", [])}
-            merged = []
+            orig_hosts = set(known)
+            by_name = {}
+            for ip, spec in known.items():
+                nm = (spec.get("name") or "").strip().lower()
+                if nm:
+                    by_name.setdefault(nm, ip)
+            merged, migrated, dup_warn = [], [], []
             for b in found:
-                name = known.get(b.host, {}).get("name") or b.props.get("name") or b.host
-                merged.append({"ip": b.host, "name": name})
+                dev = (b.props.get("name") or "").strip().lower()
+                spec = known.get(b.host)
+                name = (spec or {}).get("name") or b.props.get("name") or b.host
+                # même nom d'appareil qu'une entrée connue à une autre IP → la lampe
+                # a changé d'IP (re-pairing, DHCP) : on migre l'ancienne entrée
+                if spec is None and dev and dev in by_name:
+                    old_ip = by_name[dev]
+                    if old_ip in known and old_ip != b.host:
+                        known[old_ip]["ip"] = b.host
+                        known[b.host] = known.pop(old_ip)
+                        for r in cfg.get("rooms", []):
+                            r["bulbs"] = [b.host if h == old_ip else h for h in r.get("bulbs", [])]
+                        migrated.append((name, old_ip, b.host))
+                        spec = known[b.host]
+                merged.append({"ip": b.host, "name": (spec or {}).get("name") or name})
+            # avertissement si le même nom apparaît sur deux IP
+            seen = {}
+            for m in merged:
+                nm = (m["name"] or "").strip().lower()
+                if nm:
+                    if nm in seen:
+                        dup_warn.append((m["name"], seen[nm], m["ip"]))
+                    else:
+                        seen[nm] = m["ip"]
             for ip, spec in known.items():
                 if ip not in {m["ip"] for m in merged}:
                     merged.append(spec)
-            new_hosts = [b.host for b in found if b.host not in known]
+            new_hosts = [b.host for b in found
+                         if b.host not in orig_hosts and b.host not in {m[2] for m in migrated}]
             cfg["bulbs"] = merged
             save_config(cfg)
+            for name, old_ip, new_ip in migrated:
+                self._notify_q.put(("status", self._tr("migrated", n=name, old=old_ip, new=new_ip)))
+            for name, ip1, ip2 in dup_warn:
+                self._notify_q.put(("status", self._tr("dup_name", n=name, ips=f"{ip1}, {ip2}")))
             self._notify_q.put(("found", [b.host for b in found], new_hosts))
             for b in found:
                 b.close()
