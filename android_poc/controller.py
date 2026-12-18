@@ -19,6 +19,7 @@ class BulbController:
         self.on_change = on_change or (lambda *a: None)
         self.bulbs = {}        # host -> {"bulb": Bulb|None, "name": str, "props": dict}
         self._lock = threading.Lock()
+        self._host_locks = {}  # host -> Lock : sérialise les actions par lampe
 
     # ---- scan ----
     def scan(self, subnets="auto"):
@@ -30,6 +31,12 @@ class BulbController:
             found = discover(subnets)
             with self._lock:
                 for b in found:
+                    # état initial complet (power/bright/…) + écoute des notifs push
+                    try:
+                        b.get_props(yeelume.PROPS_STATE)
+                    except Exception:
+                        pass
+                    b.add_listener(lambda bulb, params, h=b.host: self._on_notif(h, params))
                     self.bulbs[b.host] = {"bulb": b, "name": b.props.get("name") or b.host,
                                           "props": dict(b.props)}
                 known = {s["ip"]: s for s in load_config().get("bulbs", [])}
@@ -43,6 +50,42 @@ class BulbController:
             self.on_change()
         threading.Thread(target=work, daemon=True).start()
 
+    def _host_lock(self, host):
+        with self._lock:
+            lk = self._host_locks.get(host)
+            if lk is None:
+                lk = self._host_locks[host] = threading.Lock()
+            return lk
+
+    def _on_notif(self, host, params):
+        """Notification push de la lampe -> état connu, UI live."""
+        with self._lock:
+            rec = self.bulbs.get(host)
+            if rec is not None:
+                rec["props"].update(params)
+        self.on_change()
+
+    def _apply(self, host, fn, optimistic):
+        """Applique `optimistic` (dict) tout de suite, envoie `fn()` en série par lampe,
+        revert si échec. `fn` lève en cas d'erreur réseau."""
+        with self._lock:
+            rec = self.bulbs.get(host)
+            if rec is None or rec["bulb"] is None:
+                return False
+            old = dict(rec["props"])
+            rec["props"].update(optimistic)
+        self.on_change()
+        def work():
+            try:
+                with self._host_lock(host):
+                    fn()
+            except Exception:
+                with self._lock:
+                    rec["props"] = old  # revert
+                self.on_change()
+        threading.Thread(target=work, daemon=True).start()
+        return True
+
     # ---- état ----
     def list_bulbs(self):
         with self._lock:
@@ -50,53 +93,31 @@ class BulbController:
                      int(v["props"].get("bright") or 0)) for h, v in self.bulbs.items()]
 
     def refresh(self, host):
+        """Ne resynchronise que on/off (+flow/delayoff) : jamais la couleur,
+        sinon les sliders sauteraient (même règle que la desktop)."""
         with self._lock:
             rec = self.bulbs.get(host)
-        if rec and rec["bulb"] is not None:
-            def work():
-                try:
-                    rec["bulb"].get_props(yeelume.PROPS_STATE)
-                    with self._lock:
-                        rec["props"] = dict(rec["bulb"].props)
-                except Exception:
-                    pass
-                self.on_change()
-            threading.Thread(target=work, daemon=True).start()
+        b = rec and rec["bulb"]
+        if b is None:
+            return
+        def work():
+            try:
+                d = b.get_props(["power", "flowing", "delayoff"])
+                with self._lock:
+                    rec["props"].update(d)
+            except Exception:
+                pass
+            self.on_change()
+        threading.Thread(target=work, daemon=True).start()
 
-    # ---- actions ----
+    # ---- actions (optimistes, sérialisées par lampe, revert si échec) ----
     def set_power(self, host, on):
         with self._lock:
-            rec = self.bulbs.get(host)
-        b = rec and rec["bulb"]
+            b = (self.bulbs.get(host) or {}).get("bulb")
         if b is None:
             return False
-        def work():
-            try:
-                b.power(on, "smooth", 400)
-                with self._lock:
-                    rec["props"] = dict(b.props)
-            except Exception:
-                pass
-            self.on_change()
-        threading.Thread(target=work, daemon=True).start()
-        return True
-
-    def set_bright(self, host, value):
-        with self._lock:
-            rec = self.bulbs.get(host)
-        b = rec and rec["bulb"]
-        if b is None:
-            return False
-        def work():
-            try:
-                b.bright(value, "smooth", 400)
-                with self._lock:
-                    rec["props"] = dict(b.props)
-            except Exception:
-                pass
-            self.on_change()
-        threading.Thread(target=work, daemon=True).start()
-        return True
+        return self._apply(host, lambda: b.power(on, "smooth", 400),
+                           {"power": "on" if on else "off"})
 
     def toggle_power(self, host):
         with self._lock:
@@ -112,57 +133,41 @@ class BulbController:
         for host in self.online_hosts():
             self.set_power(host, False)
 
+    def set_bright(self, host, value):
+        with self._lock:
+            b = (self.bulbs.get(host) or {}).get("bulb")
+        if b is None:
+            return False
+        v = max(1, min(100, int(value)))
+        return self._apply(host, lambda: b.bright(v, "smooth", 300), {"bright": str(v)})
+
     def set_color(self, host, hexstr):
         with self._lock:
-            rec = self.bulbs.get(host)
-        b = rec and rec["bulb"]
+            b = (self.bulbs.get(host) or {}).get("bulb")
         if b is None:
             return False
         try:
             val = int(str(hexstr).lstrip("#"), 16)
         except ValueError:
             return False
-        def work():
-            try:
-                b.rgb(val, "smooth", 400)
-                with self._lock:
-                    rec["props"].update({"rgb": str(val), "color_mode": "2"})
-            except Exception:
-                pass
-            self.on_change()
-        threading.Thread(target=work, daemon=True).start()
-        return True
+        return self._apply(host, lambda: b.rgb(val, "smooth", 400),
+                           {"rgb": str(val), "color_mode": "2"})
 
     def set_ct(self, host, kelvin):
         """CT natif, ou émulation RGB pour les strips (offset +1000 K)."""
         with self._lock:
             rec = self.bulbs.get(host)
-        b = rec and rec["bulb"]
+            b = rec and rec["bulb"]
         if b is None:
             return False
         model = str(rec["props"].get("model") or "")
         if model.startswith("strip"):
             r, g, bl = yeelume.kelvin_to_rgb(kelvin + yeelume.STRIP_CT_OFFSET_K)
             val = (r << 16) | (g << 8) | bl
-            def call():
-                b.rgb(val, "smooth", 400)
-            def local():
-                rec["props"].update({"ct": str(kelvin), "color_mode": "1", "rgb": str(val)})
-        else:
-            def call():
-                b.ct(kelvin, "smooth", 400)
-            def local():
-                rec["props"].update({"ct": str(kelvin), "color_mode": "1"})
-        def work():
-            try:
-                call()
-                with self._lock:
-                    local()
-            except Exception:
-                pass
-            self.on_change()
-        threading.Thread(target=work, daemon=True).start()
-        return True
+            return self._apply(host, lambda: b.rgb(val, "smooth", 400),
+                               {"ct": str(kelvin), "color_mode": "1", "rgb": str(val)})
+        return self._apply(host, lambda: b.ct(kelvin, "smooth", 400),
+                           {"ct": str(kelvin), "color_mode": "1"})
 
     def rename(self, host, name):
         name = (name or "").strip()
@@ -170,25 +175,18 @@ class BulbController:
             return False
         with self._lock:
             rec = self.bulbs.get(host)
-        b = rec and rec["bulb"]
+            b = rec and rec["bulb"]
         if b is None:
             return False
-        def work():
-            try:
+        def fn():
+            with self._host_lock(host):
                 b.set_name(name)
-            except Exception:
-                pass
-            with self._lock:
-                rec["name"] = name
-                rec["props"]["name"] = name
             cfg = load_config()
             for spec in cfg.get("bulbs", []):
                 if spec.get("ip") == host:
                     spec["name"] = name
             save_config(cfg)
-            self.on_change()
-        threading.Thread(target=work, daemon=True).start()
-        return True
+        return self._apply(host, fn, {"name": name})
 
     # ---- vue ----
     def online_hosts(self):

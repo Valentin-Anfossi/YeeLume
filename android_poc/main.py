@@ -190,11 +190,12 @@ class DetailScreen(Screen):
         self.edit_box.opacity = 0
         root.add_widget(self.edit_box)
 
+        self._syncing = False  # guard : évite la boucle refresh -> bind -> commande
         prow = BoxLayout(size_hint_y=None, height=48, spacing=8)
         prow.add_widget(Label(text=tr(app.lang, "power"), size_hint_x=0.35,
                               color=(0.85, 0.85, 0.85, 1)))
         self.power_sw = Switch(size_hint_x=0.65)
-        self.power_sw.bind(active=lambda s, v: app.ctrl.set_power(self.host, v))
+        self.power_sw.bind(active=lambda s, v: self._on_power(v))
         prow.add_widget(self.power_sw)
         root.add_widget(prow)
 
@@ -237,12 +238,16 @@ class DetailScreen(Screen):
         return ((v >> 16) / 255.0, ((v >> 8) & 0xFF) / 255.0, (v & 0xFF) / 255.0)
 
     def _debounce_bright(self, v):
+        if self._syncing:
+            return
         if self._bright_ev:
             self._bright_ev.cancel()
         self._bright_ev = Clock.schedule_once(lambda *a: self.app.ctrl.set_bright(self.host, int(v)), 0.35)
         self.bright_lbl.text = f"{int(v)}%"
 
     def _debounce_ct(self, v):
+        if self._syncing:
+            return
         if self._ct_ev:
             self._ct_ev.cancel()
         self._ct_ev = Clock.schedule_once(lambda *a: self.app.ctrl.set_ct(self.host, int(v)), 0.35)
@@ -259,15 +264,23 @@ class DetailScreen(Screen):
         self.edit_box.height = 0
         self.edit_box.opacity = 0
 
+    def _on_power(self, v):
+        if not self._syncing:
+            self.app.ctrl.set_power(self.host, v)
+
     def refresh(self):
         app = self.app
         c = app.ctrl.card(self.host) or {}
         self.title.text = c.get("name", self.host)
         self.sub.text = f"{tr(app.lang, 'host')}: {c.get('host')} · {tr(app.lang, 'model')}: {c.get('model') or '?'}"
-        self.power_sw.active = bool(c.get("power"))
-        self.bright.value = c.get("bright") or 50
+        self._syncing = True
+        try:
+            self.power_sw.active = bool(c.get("power"))
+            self.bright.value = c.get("bright") or 50
+            self.ct.value = c.get("ct") or 2700
+        finally:
+            self._syncing = False
         self.bright_lbl.text = f"{c.get('bright') or 50}%"
-        self.ct.value = c.get("ct") or 2700
         self.ct_lbl.text = f"{c.get('ct') or 2700}K"
 
 
