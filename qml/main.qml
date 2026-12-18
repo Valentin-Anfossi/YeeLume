@@ -222,12 +222,20 @@ ApplicationWindow {
                             anchors.fill: parent
                             anchors.margins: 10
                             spacing: 10
-                            Rectangle {
-                                width: 16; height: 16; radius: 8
-                                // pastille simple : or vif quand allumée, grise sinon
-                                color: power ? "#FFD700" : "#4a4f5a"
-                                border.color: power ? "#FFF3B0" : "#00000066"
-                                border.width: power ? 2 : 1
+                            Item {
+                                width: 22; height: 22
+                                // halo (glow cheap, pas d'effet GPU) + pastille or flashy
+                                Rectangle {
+                                    anchors.fill: parent; radius: 11
+                                    color: power ? "#55FFD700" : "transparent"
+                                }
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 14; height: 14; radius: 7
+                                    color: power ? "#FFE135" : "#4a4f5a"
+                                    border.color: power ? "#FFF7AE" : "#00000066"
+                                    border.width: power ? 2 : 1
+                                }
                             }
                             ColumnLayout {
                                 spacing: 2
