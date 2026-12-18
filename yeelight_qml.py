@@ -496,11 +496,11 @@ class Backend(QObject):
 
     @Slot()
     def refresh(self):
-        # refresh ne resynchronise QUE le on/off : la couleur/temp/luminosité restent
-        # celles choisies par l'user (les notifs push les mettent à jour en live)
+        # refresh resynchronise le on/off + les flags de support (flow/delayoff) :
+        # la couleur/temp/luminosité restent celles choisies par l'user
         for rec in self.model._rows:
             if rec["bulb"] is not None:
-                self._pool.submit(self._safe, lambda b=rec["bulb"]: b.get_props(["power"]))
+                self._pool.submit(self._safe, lambda b=rec["bulb"]: b.get_props(["power", "flowing", "delayoff"]))
 
     @Slot()
     def discover(self):

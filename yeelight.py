@@ -168,8 +168,15 @@ class Bulb:
 
     def get_props(self, props=None):
         props = list(props or PROPS_ALL)
-        res = self.call("get_prop", props)
-        d = dict(zip(props, res))
+        # fetch par petits paquets : les vieux firmwares timeout sur les grosses listes
+        d = {}
+        for i in range(0, len(props), 6):
+            chunk = props[i:i + 6]
+            try:
+                res = self.call("get_prop", chunk)
+                d.update(zip(chunk, res))
+            except BulbError:
+                continue
         # vieux firmwares : get_prop rapporte un color_mode peu fiable (il peut rester
         # bloqué sur une vieille valeur). Une fois le mode connu localement (notifs
         # push ou commande envoyée), on ne l'écrase pas par get_prop.
