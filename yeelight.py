@@ -212,6 +212,10 @@ class Bulb:
     def flow_stop(self):
         return self.call("stop_cf", [])
 
+    def delayoff(self, minutes):
+        """Extinction auto après `minutes` (0 = annule). Prop 'delayoff' = minutes restantes."""
+        return self.call("set_delayoff", [int(minutes)])
+
     def set_name(self, name):
         return self.call("set_name", [name])
 

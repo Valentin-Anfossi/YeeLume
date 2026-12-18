@@ -82,6 +82,8 @@ ApplicationWindow {
         if (!brightSlider.pressed) brightSlider.value = root.info.bright
         if (!ctSlider.pressed) ctSlider.value = root.info.ct
         if (!powerSwitch.pressed) powerSwitch.checked = root.info.power
+        if (typeof delaySwitch !== "undefined" && !delaySwitch.pressed) delaySwitch.checked = (root.info.delayoff || 0) > 0
+        if (typeof delaySlider !== "undefined" && !delaySlider.pressed && (root.info.delayoff || 0) > 0) delaySlider.value = root.info.delayoff
         wheel.centerColor = root.info.power ? root.info.hex : "#555566"
         root._syncing = false
     }
@@ -478,6 +480,35 @@ ApplicationWindow {
                                 onMoved: ctTimer.restart()
                                 onPressedChanged: if (!pressed) backend.setCt(root.current, Math.round(value))
                             }
+                        }
+
+                        // color flow (uniquement si la lampe le supporte)
+                        Button {
+                            Layout.fillWidth: true
+                            visible: root.info.supportsFlow === true
+                            text: tr("flow_btn")
+                            highlighted: root.info.flowing === 1
+                            onClicked: backend.setFlow(root.current, root.info.flowing !== 1)
+                        }
+
+                        // extinction auto avec timer (set_delayoff)
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: root.info.supportsDelayoff === true
+                            spacing: 10
+                            Switch {
+                                id: delaySwitch
+                                onToggled: if (!root._syncing) backend.setDelayoff(root.current, checked ? Math.round(delaySlider.value) : 0)
+                            }
+                            Label { text: tr("auto_off"); color: "#c8cfdb" }
+                            Slider {
+                                id: delaySlider
+                                Layout.fillWidth: true
+                                from: 5; to: 240; stepSize: 5; value: 30
+                                enabled: delaySwitch.checked
+                                onPressedChanged: if (!pressed && delaySwitch.checked) backend.setDelayoff(root.current, Math.round(value))
+                            }
+                            Label { text: Math.round(delaySlider.value) + " " + tr("minutes"); color: "#8fa3bf" }
                         }
 
                         Item { Layout.fillHeight: true }

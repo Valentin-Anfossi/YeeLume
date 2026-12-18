@@ -39,7 +39,7 @@ APP_DIR = os.path.dirname(os.path.abspath(__file__))
 ICON_PNG = os.path.expanduser("~/.local/share/icons/yeelight-kde.png")
 FLOW_DISCO = "800, 2, 5700, 100, 800, 2, 16711680, 100, 800, 2, 65280, 100, 800, 2, 255, 100"
 CONNECT_TIMEOUT = 2.5
-PROPS_REFRESH = ["power", "bright", "color_mode", "ct", "rgb", "hue", "sat", "name", "model", "fw_ver"]
+PROPS_REFRESH = ["power", "bright", "color_mode", "ct", "rgb", "hue", "sat", "name", "model", "fw_ver", "flowing", "flow_params", "delayoff"]
 UI_TICK_MS = 250
 
 ROLES = ["name", "host", "online", "power", "bright", "hex", "ct", "hue", "sat", "colorMode", "model"]
@@ -58,6 +58,8 @@ TRANSLATIONS = {
         "room_name_required": "Hé ! Il faut un nom pour créer ou modifier une room 🙂",
         "ok": "OK", "cancel": "Annuler",
         "mode_ct": "Mode température (CT)", "mode_rgb": "Mode couleur (RGB/HSV)",
+        "flow_btn": "🌈 Flow", "auto_off": "Extinction auto", "minutes": "min",
+        "delayoff_set": "{name} → extinction auto dans {m} min",
         "no_rooms": "Aucune room\nCrée-en une avec ＋", "bulbs_unit": "lampe(s)",
         "brightness": "Luminosité", "brightness_room": "Luminosité de la room",
         "temp": "Température", "temp_emulated": "(émulée)", "temp_room": "Température de la room",
@@ -115,6 +117,8 @@ TRANSLATIONS = {
         "room_name_required": "Hey! A name is required to create or edit a room 🙂",
         "ok": "OK", "cancel": "Cancel",
         "mode_ct": "Color temperature mode (CT)", "mode_rgb": "Color mode (RGB/HSV)",
+        "flow_btn": "🌈 Flow", "auto_off": "Auto-off", "minutes": "min",
+        "delayoff_set": "{name} → auto-off in {m} min",
         "no_rooms": "No room\nCreate one with ＋", "bulbs_unit": "bulb(s)",
         "brightness": "Brightness", "brightness_room": "Room brightness",
         "temp": "Temperature", "temp_emulated": "(emulated)", "temp_room": "Room temperature",
@@ -484,6 +488,10 @@ class Backend(QObject):
             "sat": _int_or(p.get("sat"), 100),
             "colorMode": _int_or(p.get("color_mode"), 0),
             "model": p.get("model", ""),
+            "flowing": _int_or(p.get("flowing"), 0),
+            "delayoff": _int_or(p.get("delayoff"), 0),
+            "supportsFlow": p.get("flowing") not in (None, ""),
+            "supportsDelayoff": p.get("delayoff") not in (None, ""),
         }
 
     @Slot()
@@ -720,10 +728,20 @@ class Backend(QObject):
     @Slot(int, bool)
     def setFlow(self, row, on):
         rec, b = self._row_bulb(row)
-        if b:
-            self._pool.submit(self._safe,
-                              lambda: b.flow(FLOW_DISCO) if on else b.flow_stop(),
-                              self._tr("flow_on" if on else "flow_off", name=rec["name"]))
+        if not b:
+            return
+        self._send(row, lambda: b.flow(FLOW_DISCO) if on else b.flow_stop(),
+                   self._tr("flow_on" if on else "flow_off", name=rec["name"]),
+                   lambda b: b.props.update({"flowing": "1" if on else "0"}))
+
+    @Slot(int, int)
+    def setDelayoff(self, row, minutes):
+        rec, b = self._row_bulb(row)
+        if not b:
+            return
+        self._send(row, lambda: b.delayoff(minutes),
+                   self._tr("delayoff_set", name=rec["name"], m=minutes),
+                   lambda b: b.props.update({"delayoff": str(minutes)}))
 
     @Slot()
     def allOn(self):

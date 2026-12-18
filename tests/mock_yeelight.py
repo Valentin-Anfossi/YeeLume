@@ -8,7 +8,8 @@ servers = {}   # addr -> state dict
 clients = {}   # addr -> [conns]
 
 DEFAULT_STATE = {"power": "off", "bright": "100", "color_mode": "2", "ct": "4000",
-                 "rgb": "16711680", "hue": "359", "sat": "100", "name": "", "model": "color", "fw_ver": "76"}
+                 "rgb": "16711680", "hue": "359", "sat": "100", "name": "", "model": "color", "fw_ver": "76",
+                 "flowing": "0", "flow_params": "", "delayoff": "0"}
 
 
 def broadcast(addr, params):
@@ -66,10 +67,16 @@ def handle(addr, conn):
                     broadcast(addr, {"name": params[0]})
                     conn.sendall((json.dumps({"id": rid, "result": ["ok"]}) + "\r\n").encode())
                 elif method == "start_cf":
+                    st["flowing"] = "1"; st["power"] = "on"; st["flow_params"] = str(params[2]) if len(params) > 2 else ""
                     broadcast(addr, {"flowing": 1, "power": "on"})
                     conn.sendall((json.dumps({"id": rid, "result": ["ok"]}) + "\r\n").encode())
                 elif method == "stop_cf":
+                    st["flowing"] = "0"
                     broadcast(addr, {"flowing": 0})
+                    conn.sendall((json.dumps({"id": rid, "result": ["ok"]}) + "\r\n").encode())
+                elif method == "set_delayoff":
+                    st["delayoff"] = str(params[0])
+                    broadcast(addr, {"delayoff": st["delayoff"]})
                     conn.sendall((json.dumps({"id": rid, "result": ["ok"]}) + "\r\n").encode())
                 elif method == "toggle":
                     st["power"] = "off" if st["power"] == "on" else "on"
