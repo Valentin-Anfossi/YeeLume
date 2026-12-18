@@ -174,6 +174,56 @@ def cmd_flow_stop(args):
     return 0
 
 
+def cmd_aps(args):
+    import provision
+    provision.scan_aps()
+    return 0
+
+
+def cmd_join_ap(args):
+    import provision
+    provision.join_ap(args.ssid)
+    print(f"connecté à l'AP « {args.ssid} » — la lampe est la gateway (<sous-réseau>.1)")
+    print(f"  IP estimée: {provision.miio.guess_setup_ip()}")
+    return 0
+
+
+def cmd_onboard(args):
+    import getpass
+    import provision
+    psk = args.psk
+    if psk is None:
+        psk = getpass.getpass("Mot de passe WiFi (non affiché): ")
+    prev_conn = None
+    if args.join:
+        prev_conn = provision.current_connection()
+        provision.join_ap(args.join)
+        print(f"connecté à l'AP « {args.join} »")
+    ip = args.ip or provision.miio.guess_setup_ip()
+    print(f"handshake miIO vers {ip}:{provision.miio.MIIO_PORT} ...")
+    device_id, token = provision.onboard(ip, args.ssid, psk,
+                                         lan_control=not args.no_lan_control)
+    print(f"device id {device_id}")
+    if args.join and (args.reconnect or prev_conn):
+        provision.reconnect(args.reconnect or prev_conn)
+        print(f"reconnecté à « {args.reconnect or prev_conn} » — la lampe rejoint « {args.ssid} »")
+    print("ensuite:  yeelight discover   (la lampe apparaîtra sur ton réseau)")
+    return 0
+
+
+def cmd_lanctl(args):
+    import provision
+    if args.token_file:
+        token = provision.load_token(args.token_file)
+    elif args.device_id:
+        token = provision.load_token(args.device_id)
+    else:
+        print("donne --token-file ou --device-id", file=sys.stderr)
+        return 2
+    ok = provision.lan_control(args.ip, token, args.state == "on")
+    return 0 if ok else 1
+
+
 def main():
     ap = argparse.ArgumentParser(prog="yeelight", description="Contrôle des lampes Yeelight (LAN)")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -226,6 +276,30 @@ def main():
     p = sub.add_parser("watch", help="afficher les changements d'état en direct")
     p.add_argument("target", nargs="?", default="all")
     p.set_defaults(func=cmd_watch)
+
+    # ---- provisioning (lampe reset) ----
+    p = sub.add_parser("aps", help="lister les AP 'yeelink-*' des lampes en mode setup")
+    p.set_defaults(func=cmd_aps)
+
+    p = sub.add_parser("join-ap", help="connecter ce PC à l'AP d'une lampe (nmcli)")
+    p.add_argument("ssid")
+    p.set_defaults(func=cmd_join_ap)
+
+    p = sub.add_parser("onboard", help="provisionner une lampe reset sur ton WiFi (softAP + LAN control)")
+    p.add_argument("ssid", help="nom de TON WiFi (celui que la lampe doit rejoindre)")
+    p.add_argument("--psk", help="mot de passe WiFi (sinon demandé sans echo)")
+    p.add_argument("--ip", help="IP de la lampe en mode setup (défaut: <sous-réseau>.1)")
+    p.add_argument("--join", metavar="AP_SSID", help="se connecter d'abord à cet AP de lampe via nmcli")
+    p.add_argument("--reconnect", metavar="CONN", help="nom de connexion nmcli à réactiver après")
+    p.add_argument("--no-lan-control", action="store_true", help="ne pas activer le contrôle local")
+    p.set_defaults(func=cmd_onboard)
+
+    p = sub.add_parser("lanctl", help="activer/désactiver le contrôle local (LAN control) d'une lampe déjà provisionnée")
+    p.add_argument("ip")
+    p.add_argument("state", choices=["on", "off"])
+    p.add_argument("--token-file", help="fichier token (défaut: lu depuis ~/.config/yeelight-kde/tokens/)")
+    p.add_argument("--device-id", help="device id hex (pour retrouver le token)")
+    p.set_defaults(func=cmd_lanctl)
 
     args = ap.parse_args()
 

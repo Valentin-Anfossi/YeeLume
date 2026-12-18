@@ -42,6 +42,20 @@ python3 yeelight_qml.py        # GUI app (or launch "YeeLume" from the menu / th
 ./yeelight on 192.168.1.40    # CLI: power / bright 80 / rgb 255 128 0 / ct 4000 / flow ...
 ```
 
-Config: `~/.config/yeelight-kde/config.json` (lamps, rooms, language). Tests with a mock server: `cd tests && python3 harness_rooms.py`.
+## Provision a new / factory-reset lamp (no Yeelight app needed)
+
+A reset lamp broadcasts an open AP `yeelink-light-*` (reset = 5× on/off). Fully local, via miIO (UDP 54321):
+
+```bash
+yeelight aps                                  # list setup-mode APs
+yeelight join-ap yeelink-light-colorX_miap1234   # connect this PC to the lamp's AP (nmcli)
+yeelight onboard "MyWifi" --psk "***" --reconnect "MyWifi"
+#   → reads the lamp token, saves it 0600 in ~/.config/yeelight-kde/tokens/,
+#     sends set_ps cfg_lan_ctrl=1 (LAN Control ON) + miIO.config_router (your WiFi)
+yeelight discover                             # the lamp now shows up on your network
+yeelight lanctl 192.168.1.50 on --device-id <hex>   # toggle LAN control later
+```
+
+Config: `~/.config/yeelight-kde/config.json` (lamps, rooms, language). Tests with mock servers: `cd tests && python3 harness_rooms.py && python3 harness_provision.py`.
 
 MIT
