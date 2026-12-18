@@ -73,4 +73,15 @@ yeelight lanctl 192.168.1.50 on --device-id <hex>   # toggle LAN control later
 
 Config: `~/.config/yeelight-kde/config.json` (lamps, rooms, language). Tests with mock servers: `cd tests && python3 harness_rooms.py && python3 harness_provision.py`.
 
+## Credits
+
+YeeLume's local pairing / miIO code is inspired by and draws on these projects:
+
+- [beninhos/yeelight-onboard](https://github.com/beninhos/yeelight-onboard) — softAP provisioning flow, token-from-handshake trick, `set_ps cfg_lan_ctrl` to enable LAN Control
+- [rytilahti/python-miio](https://github.com/rytilahti/python-miio) — miIO protocol reference (packet format, AES-128-CBC key/iv derivation, **device-clock ts + 1s** detail)
+- [gerickt/Yeelight_Liberator](https://github.com/gerickt/Yeelight_Liberator) — offline provisioning research
+- [CendaL/yeelight-ctl](https://github.com/CendaL/yeelight-ctl) — WiFi onboarding + token extraction
+- [Yeelight Inter-Operation Specification (PDF)](https://www.yeelight.com/download/Yeelight_Inter-Operation_Spec.pdf) — official LAN JSON-RPC API (TCP 55443)
+- [AppImageKit](https://github.com/AppImage/AppImageKit) + [linuxdeploy](https://github.com/linuxdeploy/linuxdeploy) — AppImage packaging
+
 MIT
