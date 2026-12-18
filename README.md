@@ -12,7 +12,7 @@ Desktop app + CLI to control **Yeelight** lamps on your LAN. Bilingual EN/FR, au
 
 ```bash
 git clone git@github.com:Valentin-Anfossi/YeeLume.git
-pip install PySide6
+cd YeeLume && ./install.sh    # deps (pacman/apt/dnf/zypper/pip) + menu entry + icon + CLI symlink
 ```
 
 ## Run
