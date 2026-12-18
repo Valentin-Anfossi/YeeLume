@@ -381,16 +381,22 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 6
+                            spacing: 4
                             Item {
-                                Layout.fillWidth: true
+                                id: nameArea
                                 height: 30
+                                Layout.preferredWidth: Math.min(nameArea.parent.width - 50, Math.max(120, nameLblCard.implicitWidth))
+                                Layout.maximumWidth: nameArea.parent.width - 50
+                                clip: true
                                 Label {
+                                    id: nameLblCard
                                     visible: !root.editingName
-                                    anchors.fill: parent
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: Math.min(implicitWidth, parent.width)
                                     text: root.info.name || "—"
                                     font.pixelSize: 24; font.bold: true; color: "#f5f5f5"
-                                    elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter
+                                    elide: Text.ElideRight
                                 }
                                 TextField {
                                     id: cardNameEditor
@@ -419,6 +425,7 @@ ApplicationWindow {
                                     cardNameEditor.selectAll()
                                 }
                             }
+                            Item { Layout.fillWidth: true }
                         }
                         Label { text: (root.info.host || "") + " · " + tr("model") + " " + (root.info.model || "?"); color: "#8fa3bf"; font.pixelSize: 12 }
                     }
