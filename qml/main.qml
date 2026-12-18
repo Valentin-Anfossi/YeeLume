@@ -18,6 +18,21 @@ ApplicationWindow {
     property string pendingHex: "#FFFFFF"
     property bool _syncing: false
     property int langVersion: 0
+    property int onlineCount: 0   // lampes actuellement en ligne (offline cachées de la liste)
+
+    function recountOnline() {
+        if (!backend) { root.onlineCount = 0; return }
+        const n = backend.bulbsModel.rowCount()
+        let c = 0, first = -1
+        for (let i = 0; i < n; i++) {
+            if (backend.bulbInfo(i).online) { c++; if (first < 0) first = i }
+        }
+        root.onlineCount = c
+        // si la sélection courante est tombée offline, on resélectionne la 1ʳᵉ online
+        if (c > 0 && root.current >= 0 && root.current < n && !backend.bulbInfo(root.current).online)
+            root.current = first
+        root.refreshInfo()
+    }
 
     // tr(key): binding dépend de langVersion pour se réévaluer au changement de langue
     function tr(key) { return (root.langVersion, backend ? backend.t(key) : key) }
@@ -88,17 +103,13 @@ ApplicationWindow {
 
     Connections {
         target: backend ? backend.bulbsModel : null
-        function onDataChanged() { root.refreshInfo(); if (root.tab === "rooms") root.updateRoomWheel() }
+        function onDataChanged() { root.recountOnline(); if (root.tab === "rooms") root.updateRoomWheel() }
         function onModelReset() {
             if (backend && root.current >= backend.bulbsModel.rowCount())
                 root.current = backend.bulbsModel.rowCount() - 1
-            root.refreshInfo()
+            root.recountOnline()
         }
-        function onRowsRemoved() {
-            if (backend && root.current >= backend.bulbsModel.rowCount())
-                root.current = backend.bulbsModel.rowCount() - 1
-            root.refreshInfo()
-        }
+        function onRowsRemoved() { root.recountOnline() }
     }
     Connections {
         target: backend
@@ -205,7 +216,8 @@ ApplicationWindow {
                         required property int bright
                         required property string hex
                         width: list.width - 12
-                        height: 66
+                        height: online ? 66 : 0     // offline cachées de la liste
+                        visible: online
                         radius: 8
                         opacity: online ? 1.0 : 0.45
                         color: list.currentIndex === index ? "#2b3a55" : (index % 2 ? "#1a1d24" : "#171a21")
@@ -277,7 +289,7 @@ ApplicationWindow {
                         }
                     }
                     Label {
-                        visible: list.count === 0
+                        visible: root.onlineCount === 0
                         anchors.centerIn: parent
                         text: tr("no_bulbs")
                         horizontalAlignment: Text.AlignHCenter
@@ -397,7 +409,7 @@ ApplicationWindow {
             Layout.fillHeight: true
             color: "#171a21"
             radius: 10
-            visible: !root.settingsMode && root.tab === "bulbs" && list.count > 0
+            visible: !root.settingsMode && root.tab === "bulbs" && root.onlineCount > 0
 
             ColumnLayout {
                 anchors.fill: parent
@@ -417,15 +429,6 @@ ApplicationWindow {
                         color: root.info.power ? root.info.hex : "#4a4f5a"
                     }
                     Label { text: root.info.power ? tr("on") : tr("off"); color: root.info.power ? "#7ee2a8" : "#8fa3bf"; font.bold: true }
-                    Button {
-                        text: "🗑"
-                        flat: true
-                        Layout.preferredWidth: 34
-                        Layout.preferredHeight: 28
-                        ToolTip.text: tr("forget_tip")
-                        ToolTip.visible: hovered
-                        onClicked: forgetDialog.open()
-                    }
                     Switch {
                         id: powerSwitch
                         onToggled: if (!root._syncing) backend.setPower(root.current, checked)
@@ -796,23 +799,6 @@ ApplicationWindow {
         }
     }
 
-    // ---------- confirmation suppression lampe ----------
-    Dialog {
-        id: forgetDialog
-        modal: true
-        title: tr("forget_title").replace("{n}", root.info.name || root.info.host || "")
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        width: 400
-        anchors.centerIn: parent
-        Label {
-            width: parent.width
-            wrapMode: Text.WordWrap
-            color: "#c8cfdb"
-            text: tr("forget_msg").replace("{n}", root.info.name || "").replace("{ip}", root.info.host || "")
-        }
-        onAccepted: backend.removeBulb(root.current)
-    }
-
     // ---------- dialog création / édition de room ----------
     Dialog {
         id: roomDialog
@@ -883,5 +869,5 @@ ApplicationWindow {
         }
     }
 
-    Component.onCompleted: { root.refreshRooms(); root.refreshInfo() }
+    Component.onCompleted: { root.refreshRooms(); root.recountOnline() }
 }
