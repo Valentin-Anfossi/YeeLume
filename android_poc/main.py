@@ -306,16 +306,16 @@ class MainScreen(Screen):
         head.bind(pos=lambda w, p: setattr(w._bg, "pos", p) or setattr(w._line, "pos", (p[0], p[1])))
         head.bind(size=lambda w, s: (setattr(w._bg, "size", s), setattr(w._line, "size", (s[0], dp(1)))))
         from kivy.factory import Factory
-        title = Label(text=tr(app.lang, "title"), bold=True, font_size="20sp",
-                      size_hint_x=None, width=dp(150), color=C_TEXT)
+        title = Label(text=tr(app.lang, "title"), bold=True, font_size="18sp",
+                      size_hint_x=None, width=dp(128), color=C_TEXT)
         head.add_widget(title)
         self.status = Label(text="—", size_hint_x=1, color=C_SUB)
         head.add_widget(self.status)
-        rb = Factory.YButton(text=tr(app.lang, "refresh"), size_hint_x=None, width=dp(52))
+        rb = Factory.YButton(text=tr(app.lang, "refresh"), size_hint_x=None, width=dp(44))
         rb.bind(on_release=lambda *a: app.ctrl.scan())
-        ob = Factory.YButton(text=tr(app.lang, "all_on"), size_hint_x=None, width=dp(82))
+        ob = Factory.YButton(text=tr(app.lang, "all_on"), size_hint_x=None, width=dp(64))
         ob.bind(on_release=lambda *a: app.ctrl.all_on())
-        fb = Factory.YButton(text=tr(app.lang, "all_off"), size_hint_x=None, width=dp(82))
+        fb = Factory.YButton(text=tr(app.lang, "all_off"), size_hint_x=None, width=dp(64))
         fb.bind(on_release=lambda *a: app.ctrl.all_off())
         head.add_widget(rb); head.add_widget(ob); head.add_widget(fb)
         root.add_widget(head)
