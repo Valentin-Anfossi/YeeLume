@@ -1,0 +1,33 @@
+{
+  "bulbs": [
+    {
+      "ip": "127.0.0.1",
+      "name": "Bureau"
+    },
+    {
+      "ip": "127.0.0.2",
+      "name": "Chambre"
+    },
+    {
+      "ip": "127.0.0.3",
+      "name": "Guirlande"
+    }
+  ],
+  "rooms": [
+    {
+      "name": "Test",
+      "emoji": "⭐",
+      "bulbs": [
+        "127.0.0.1",
+        "127.0.0.2",
+        "127.0.0.3"
+      ]
+    }
+  ],
+  "subnets": [
+    "127.0.0.0/29"
+  ],
+  "effect": "smooth",
+  "duration": 400,
+  "language": "en"
+}

@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""
+yeelight — CLI pour contrôler les lampes Yeelight du réseau local.
+
+Exemples :
+  yeelight discover                 # scanner le LAN et enregistrer les lampes trouvées
+  yeelight list                     # état de toutes les lampes
+  yeelight on                       # tout allumer
+  yeelight off all                  # tout éteindre
+  yeelight toggle 192.168.1.40      # inverser une lampe précise (ip ou nom)
+  yeelight bright 60                # luminosité 60 %
+  yeelight rgb FF8800               # couleur orange
+  yeelight hsv 240 100              # bleu (teinte 240, saturation 100)
+  yeelight ct 3000                  # blanc chaud 3000 K
+  yeelight flow "1000, 2, 5700, 100, 1000, 2, 16711680, 100"   # effet flow
+  yeelight flow-stop                # stoppe l'effet flow
+  yeelight watch                    # affiche les changements d'état en direct
+"""
+import argparse
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from yeelight import (Bulb, BulbError, discover, load_config, save_config,
+                      PROPS_STATE, default_subnets)
+
+
+def hex_of(v):
+    try:
+        return f"#{int(v):06X}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def open_bulbs(target):
+    """Ouvre les connexions vers les lampes correspondant à `target` ('all' par défaut)."""
+    cfg = load_config()
+    specs = cfg.get("bulbs", [])
+    if not specs:
+        print("Aucune lampe en config — scan du réseau…", file=sys.stderr)
+        found = discover(cfg.get("subnets", "auto"))
+        specs = [{"ip": b.host, "name": b.props.get("name") or b.host} for b in found]
+        cfg["bulbs"] = specs
+        save_config(cfg)
+        for b in found:
+            b.close()
+        print(f"{len(specs)} lampe(s) enregistrée(s) dans la config.", file=sys.stderr)
+    if target and target != "all":
+        if target.count(".") == 3 and len(target.split(".")) == 4:
+            # cible = IP → correspondance exacte uniquement (évite que .4 matche .40)
+            sel = [s for s in specs if target == s["ip"]] or [{"ip": target, "name": target}]
+        else:
+            sel = [s for s in specs if target.lower() == (s.get("name") or "").lower()
+                   or target.lower() in (s.get("name") or "").lower()]
+        if not sel:
+            print(f"❌ aucune lampe ne correspond à '{target}'", file=sys.stderr)
+            sys.exit(2)
+        specs = sel
+    bulbs = []
+    for s in specs:
+        try:
+            b = Bulb(s["ip"], name=s.get("name") or s["ip"])
+            try:
+                b.get_props(PROPS_STATE)
+            except BulbError:
+                pass
+            bulbs.append(b)
+        except Exception as e:
+            print(f"⚠️  {s['ip']}: injoignable ({e})", file=sys.stderr)
+    return bulbs, cfg
+
+
+def run_on(bulbs, cfg, fn, label):
+    ok = 0
+    for b in bulbs:
+        try:
+            fn(b)
+            ok += 1
+            print(f"✅ {b.name} ({b.host}) : {label}")
+        except BulbError as e:
+            print(f"❌ {b.name} ({b.host}) : {e}", file=sys.stderr)
+    return ok
+
+
+def cmd_discover(args):
+    cfg = load_config()
+    subs = cfg.get("subnets", "auto")
+    print(f"Scan de {subs if subs != 'auto' else default_subnets()} sur le port 55443…")
+    found = discover(subs)
+    known = {b["ip"]: b for b in cfg.get("bulbs", [])}
+    merged = []
+    for b in found:
+        ip = b.host
+        name = (known.get(ip, {}).get("name")) or b.props.get("name") or ip
+        merged.append({"ip": ip, "name": name})
+        print(f"💡 {ip}  modèle={b.props.get('model')}  fw={b.props.get('fw_ver')}  nom='{b.props.get('name') or ''}'")
+        b.close()
+    for ip, spec in known.items():
+        if ip not in {m["ip"] for m in merged}:
+            merged.append(spec)
+    cfg["bulbs"] = merged
+    save_config(cfg)
+    print(f"{len(merged)} lampe(s) au total dans {os.path.expanduser('~/.config/yeelight-kde/config.json')}")
+    return 0
+
+
+def cmd_list(args):
+    bulbs, cfg = open_bulbs(args.target)
+    if not bulbs:
+        print("Aucune lampe joignable.", file=sys.stderr)
+        return 1
+    for b in bulbs:
+        p = b.props
+        try:
+            b.get_props(PROPS_STATE)
+            p = b.props
+        except BulbError as e:
+            print(f"⚠️  {b.name} ({b.host}): {e}", file=sys.stderr)
+            continue
+        mode = {1: "blanc(CT)", 2: "RGB", 3: "HSV"}.get(p.get("color_mode"), p.get("color_mode"))
+        print(f"💡 {b.name:<15} {b.host:<15} power={p.get('power'):<4} bright={p.get('bright'):<4} "
+              f"mode={mode:<10} rgb={hex_of(p.get('rgb')):<8} ct={p.get('ct')}")
+        b.close()
+    return 0
+
+
+def make_simple(fn, label):
+    def cmd(args):
+        bulbs, cfg = open_bulbs(args.target)
+        eff = cfg.get("effect", "smooth")
+        dur = cfg.get("duration", 400)
+        n = run_on(bulbs, cfg, lambda b: fn(b, eff, dur), label)
+        for b in bulbs:
+            b.close()
+        return 0 if n else 1
+    return cmd
+
+
+def cmd_watch(args):
+    bulbs, cfg = open_bulbs(args.target)
+    if not bulbs:
+        return 1
+    for b in bulbs:
+        def on_props(bulb, params, _b=b):
+            print(f"[{time.strftime('%H:%M:%S')}] {_b.name} ({_b.host}) → {json.dumps(params, ensure_ascii=False)}", flush=True)
+        b.add_listener(on_props)
+        print(f"👁  écoute de {b.name} ({b.host}) — Ctrl+C pour quitter", flush=True)
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for b in bulbs:
+            b.close()
+    return 0
+
+
+def cmd_flow(args):
+    bulbs, cfg = open_bulbs(args.target)
+    run_on(bulbs, cfg, lambda b: b.flow(args.expression, args.count), f"flow démarré ({args.expression})")
+    for b in bulbs:
+        b.close()
+    return 0
+
+
+def cmd_flow_stop(args):
+    bulbs, cfg = open_bulbs(args.target)
+    run_on(bulbs, cfg, lambda b: b.flow_stop(), "flow stoppé")
+    for b in bulbs:
+        b.close()
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="yeelight", description="Contrôle des lampes Yeelight (LAN)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("discover", help="scanner le réseau et enregistrer les lampes")
+    p.set_defaults(func=cmd_discover)
+
+    p = sub.add_parser("list", help="lister les lampes et leur état")
+    p.add_argument("target", nargs="?", default="all")
+    p.set_defaults(func=cmd_list)
+
+    for name, help_txt in [("on", "allumer"), ("off", "éteindre"), ("toggle", "inverser on/off")]:
+        p = sub.add_parser(name, help=help_txt)
+        p.add_argument("target", nargs="?", default="all")
+        if name == "on":
+            p.set_defaults(func=make_simple(lambda b, e, d: b.power(True, e, d), "allumée"))
+        elif name == "off":
+            p.set_defaults(func=make_simple(lambda b, e, d: b.power(False, e, d), "éteinte"))
+        else:
+            p.set_defaults(func=make_simple(lambda b, e, d: b.toggle(), "toggle"))
+
+    p = sub.add_parser("bright", help="luminosité 1-100")
+    p.add_argument("value", type=int)
+    p.add_argument("target", nargs="?", default="all")
+    p.set_defaults(func=make_simple(lambda b, e, d, v=None: None, "bright"))  # placeholder, replaced below
+
+    p = sub.add_parser("rgb", help="couleur RGB, ex: FF8800")
+    p.add_argument("hex")
+    p.add_argument("target", nargs="?", default="all")
+
+    p = sub.add_parser("hsv", help="teinte 0-359 + saturation 0-100")
+    p.add_argument("hue", type=int)
+    p.add_argument("sat", type=int)
+    p.add_argument("target", nargs="?", default="all")
+
+    p = sub.add_parser("ct", help="température de blanc 1700-6500 K")
+    p.add_argument("kelvin", type=int)
+    p.add_argument("target", nargs="?", default="all")
+
+    p = sub.add_parser("flow", help="démarrer un effet color flow")
+    p.add_argument("expression")
+    p.add_argument("--count", type=int, default=0, help="0 = infini")
+    p.add_argument("target", nargs="?", default="all")
+    p.set_defaults(func=cmd_flow)
+
+    p = sub.add_parser("flow-stop", help="stopper l'effet flow")
+    p.add_argument("target", nargs="?", default="all")
+    p.set_defaults(func=cmd_flow_stop)
+
+    p = sub.add_parser("watch", help="afficher les changements d'état en direct")
+    p.add_argument("target", nargs="?", default="all")
+    p.set_defaults(func=cmd_watch)
+
+    args = ap.parse_args()
+
+    # remplace les handlers paramétrés proprement
+    if args.cmd == "bright":
+        def cmd(args):
+            bulbs, cfg = open_bulbs(args.target)
+            eff, dur = cfg.get("effect", "smooth"), cfg.get("duration", 400)
+            n = run_on(bulbs, cfg, lambda b: b.bright(args.value, eff, dur), f"luminosité {args.value}%")
+            for b in bulbs:
+                b.close()
+            return 0 if n else 1
+        return cmd(args)
+    if args.cmd == "rgb":
+        def cmd(args):
+            bulbs, cfg = open_bulbs(args.target)
+            eff, dur = cfg.get("effect", "smooth"), cfg.get("duration", 400)
+            n = run_on(bulbs, cfg, lambda b: b.rgb(args.hex, effect=eff, duration=dur), f"couleur {args.hex}")
+            for b in bulbs:
+                b.close()
+            return 0 if n else 1
+        return cmd(args)
+    if args.cmd == "hsv":
+        def cmd(args):
+            bulbs, cfg = open_bulbs(args.target)
+            eff, dur = cfg.get("effect", "smooth"), cfg.get("duration", 400)
+            n = run_on(bulbs, cfg, lambda b: b.hsv(args.hue, args.sat, eff, dur), f"hsv {args.hue}/{args.sat}")
+            for b in bulbs:
+                b.close()
+            return 0 if n else 1
+        return cmd(args)
+    if args.cmd == "ct":
+        def cmd(args):
+            bulbs, cfg = open_bulbs(args.target)
+            eff, dur = cfg.get("effect", "smooth"), cfg.get("duration", 400)
+            n = run_on(bulbs, cfg, lambda b: b.ct(args.kelvin, eff, dur), f"{args.kelvin}K")
+            for b in bulbs:
+                b.close()
+            return 0 if n else 1
+        return cmd(args)
+
+    return args.func(args) or 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

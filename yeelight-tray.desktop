@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Yeelight Tray
+Comment=Contrôle des lampes Yeelight depuis la barre des tâches
+Exec=/usr/bin/python3 /home/vanfossi/yeelight-kde/yeelight_tray.py
+Icon=/home/vanfossi/.local/share/icons/yeelight-kde.png
+Terminal=false
+X-KDE-autostart-after=panel
+X-GNOME-Autostart-enabled=true

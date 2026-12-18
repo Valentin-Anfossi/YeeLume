@@ -1,0 +1,705 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+ApplicationWindow {
+    id: root
+    width: 940
+    height: 600
+    minimumWidth: 720      // évite que les contrôles sortent du cadre en fenêtre étroite
+    minimumHeight: 470
+    visible: true
+    title: "YeeLume"
+    color: "#12141a"
+
+    property int current: 0
+    property var info: ({})
+    property string status: ""
+    property string pendingHex: "#FFFFFF"
+    property bool _syncing: false
+    property int langVersion: 0
+
+    // tr(key): binding dépend de langVersion pour se réévaluer au changement de langue
+    function tr(key) { return (root.langVersion, backend ? backend.t(key) : key) }
+
+    property string tab: "bulbs"          // "bulbs" | "rooms"
+    property int roomIndex: -1
+    property string editingRoom: ""       // "" = création
+    property var dialogHosts: []
+    property string dialogEmoji: "🚪"
+    property var roomEmojis: ["🚪", "💡", "🛋️", "🛏️", "🍽️", "🌙", "⭐", "🎮", "🌿", "🔥"]
+    property string pendingRoomHex: "#FFFFFF"
+    property color roomWheelColor: "#FFFFFF"
+
+    // mode settings
+    property bool settingsMode: false
+    property var settingsCategories: ["general"]
+    property int settingsCatIndex: 0
+
+    function updateRoomWheel() {
+        const r = root.currentRoom()
+        if (!r || !r.bulbs || r.bulbs.length === 0) { root.roomWheelColor = "#FFFFFF"; return }
+        const row = backend.rowOfHost(r.bulbs[0])
+        root.roomWheelColor = row >= 0 ? backend.bulbInfo(row).hex : "#FFFFFF"
+    }
+    property var rooms: []
+
+    function hsvToHex(h, s, v) {
+        const c = v * s
+        const x = c * (1 - Math.abs(((h / 60) % 2) - 1))
+        const m = v - c
+        let r = 0, g = 0, b = 0
+        if (h < 60) { r = c; g = x }
+        else if (h < 120) { r = x; g = c }
+        else if (h < 180) { g = c; b = x }
+        else if (h < 240) { g = x; b = c }
+        else if (h < 300) { r = x; b = c }
+        else { r = c; b = x }
+        const to2 = (n) => Math.round((n + m) * 255).toString(16).padStart(2, "0")
+        return ("#" + to2(r) + to2(g) + to2(b)).toUpperCase()
+    }
+
+    function refreshInfo() {
+        if (!backend || root.current < 0 || root.current >= backend.bulbsModel.rowCount()) return
+        root._syncing = true
+        root.info = backend.bulbInfo(root.current)
+        list.currentIndex = root.current
+        if (!brightSlider.pressed) brightSlider.value = root.info.bright
+        if (!ctSlider.pressed) ctSlider.value = root.info.ct
+        if (!powerSwitch.pressed) powerSwitch.checked = root.info.power
+        wheel.centerColor = root.info.power ? root.info.hex : "#555566"
+        root._syncing = false
+    }
+
+    function refreshRooms() { if (backend) root.rooms = backend.roomsList }
+
+    function openRoomDialog(name, emoji, hosts) {
+        root.editingRoom = name || ""
+        roomNameField.text = name || ""
+        root.dialogEmoji = emoji || "🚪"
+        root.dialogHosts = (hosts || []).slice()
+        roomDialog.open()
+    }
+
+    function currentRoom() {
+        if (root.roomIndex < 0 || root.roomIndex >= root.rooms.length) return null
+        return root.rooms[root.roomIndex]
+    }
+
+    Connections {
+        target: backend ? backend.bulbsModel : null
+        function onDataChanged() { root.refreshInfo(); if (root.tab === "rooms") root.updateRoomWheel() }
+        function onModelReset() {
+            if (backend && root.current >= backend.bulbsModel.rowCount())
+                root.current = backend.bulbsModel.rowCount() - 1
+            root.refreshInfo()
+        }
+    }
+    Connections {
+        target: backend
+        function onStatusMessage(m) { root.status = m }
+        function onScanFinished() { root.refreshInfo() }
+        function onRoomsChanged() { root.refreshRooms() }
+        function onLanguageChanged() { root.langVersion++ }
+    }
+
+    // envois throttlés pendant les drags
+    Timer { id: colorTimer; interval: 120; onTriggered: backend.setColor(root.current, root.pendingHex) }
+    Timer { id: brightTimer; interval: 150; onTriggered: backend.setBrightness(root.current, Math.round(brightSlider.value)) }
+    Timer { id: ctTimer; interval: 150; onTriggered: backend.setCt(root.current, Math.round(ctSlider.value)) }
+    Timer { id: roomBrightTimer; interval: 150; onTriggered: { const r = root.currentRoom(); if (r) backend.roomSetBrightness(r.name, Math.round(roomBrightSlider.value)) } }
+    Timer { id: roomCtTimer; interval: 150; onTriggered: { const r = root.currentRoom(); if (r) backend.roomSetCt(r.name, Math.round(roomCtSlider.value)) } }
+    Timer { id: roomColorTimer; interval: 120; onTriggered: { const r = root.currentRoom(); if (r) backend.roomSetColor(r.name, root.pendingRoomHex) } }
+
+    header: Rectangle {
+        height: 58
+        color: "#1a1d24"
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
+            Label { text: "💡 YeeLume"; font.pixelSize: 20; font.bold: true; color: "#f0f0f0" }
+            Label {
+                text: root.status
+                color: "#8fa3bf"
+                font.pixelSize: 12
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+            }
+            Button { text: tr("search"); onClicked: backend.discover() }
+            Button { text: tr("all_on"); onClicked: backend.allOn() }
+            Button { text: tr("all_off"); onClicked: backend.allOff() }
+        }
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        anchors.margins: 12
+        spacing: 14
+
+        // ---------- sidebar ----------
+        Rectangle {
+            Layout.fillHeight: true
+            Layout.preferredWidth: 250
+            Layout.minimumWidth: 200
+            color: "#171a21"
+            radius: 10
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 6
+                spacing: 6
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: !root.settingsMode
+                    Button {
+                        text: tr("tab_bulbs")
+                        Layout.fillWidth: true
+                        highlighted: root.tab === "bulbs"
+                        onClicked: root.tab = "bulbs"
+                    }
+                    Button {
+                        text: tr("tab_rooms")
+                        Layout.fillWidth: true
+                        highlighted: root.tab === "rooms"
+                        onClicked: { root.tab = "rooms"; root.refreshRooms() }
+                    }
+                }
+
+                // ----- liste des lampes -----
+                ListView {
+                    id: list
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    visible: !root.settingsMode && root.tab === "bulbs"
+                    clip: true
+                    model: backend ? backend.bulbsModel : null
+                    currentIndex: root.current
+                    delegate: Rectangle {
+                        id: del
+                        required property int index
+                        required property string name
+                        required property string host
+                        required property bool online
+                        required property bool power
+                        required property int bright
+                        required property string hex
+                        width: list.width - 12
+                        height: 66
+                        radius: 8
+                        opacity: online ? 1.0 : 0.45
+                        color: list.currentIndex === index ? "#2b3a55" : (index % 2 ? "#1a1d24" : "#171a21")
+                        // MouseArea de sélection en PREMIER (dessous en z-order)
+                        // sinon il recouvre les boutons/éditeurs et avale leurs clics
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: { root.current = del.index; root.refreshInfo() }
+                        }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            spacing: 10
+                            Rectangle {
+                                width: 16; height: 16; radius: 8
+                                color: power ? hex : "#4a4f5a"
+                                border.color: "#00000066"
+                            }
+                            ColumnLayout {
+                                spacing: 2
+                                Layout.fillWidth: true
+                                Item {
+                                    Layout.fillWidth: true
+                                    height: 28   // assez haut pour que l'input d'édition ne coupe pas le texte
+                                    Label {
+                                        id: nameLbl
+                                        visible: !nameEditor.visible
+                                        anchors.fill: parent
+                                        text: name
+                                        color: "#eeeeee"; font.bold: true; elide: Text.ElideRight
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
+                                    TextField {
+                                        id: nameEditor
+                                        visible: false
+                                        anchors.fill: parent
+                                        text: name
+                                        font.pixelSize: 13
+                                        onAccepted: { if (text.trim()) backend.renameBulb(del.index, text.trim()); visible = false }
+                                        Keys.onEscapePressed: visible = false
+                                        onActiveFocusChanged: if (!activeFocus) visible = false
+                                    }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+                                    Label {
+                                        text: host + " · " + (!online ? tr("offline") : (power ? (tr("on") + " · " + bright + "%") : tr("off")))
+                                        color: "#8fa3bf"; font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                    Button {
+                                        text: "✏️"
+                                        flat: true
+                                        Layout.preferredWidth: 32
+                                        Layout.preferredHeight: 22
+                                        ToolTip.text: tr("rename")
+                                        ToolTip.visible: hovered
+                                        onClicked: {
+                                            nameEditor.text = name
+                                            nameEditor.visible = true
+                                            nameEditor.forceActiveFocus()
+                                            nameEditor.selectAll()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Label {
+                        visible: list.count === 0
+                        anchors.centerIn: parent
+                        text: tr("no_bulbs")
+                        horizontalAlignment: Text.AlignHCenter
+                        color: "#8fa3bf"
+                    }
+                }
+
+                // ----- liste des rooms -----
+                ListView {
+                    id: roomsList
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    visible: !root.settingsMode && root.tab === "rooms"
+                    clip: true
+                    model: root.rooms
+                    currentIndex: root.roomIndex
+                    delegate: Rectangle {
+                        id: rdel
+                        required property int index
+                        required property string name
+                        required property string emoji
+                        required property int count
+                        required property var bulbs
+                        width: roomsList.width - 12
+                        height: 58
+                        radius: 8
+                        color: roomsList.currentIndex === index ? "#2b3a55" : (index % 2 ? "#1a1d24" : "#171a21")
+                        // sélection en dessous en z-order pour laisser passer les clics aux boutons
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: { root.roomIndex = rdel.index; root.updateRoomWheel() }
+                        }
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            spacing: 2
+                            Label {
+                                text: (emoji || "🚪") + " " + name + " (" + count + ")"
+                                color: "#eeeeee"
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                            RowLayout {
+                                spacing: 4
+                                Button {
+                                    text: tr("edit")
+                                    flat: true
+                                    implicitHeight: 24
+                                    onClicked: root.openRoomDialog(name, emoji, bulbs)
+                                }
+                                Button {
+                                    text: tr("delete")
+                                    flat: true
+                                    implicitHeight: 24
+                                    onClicked: backend.deleteRoom(name)
+                                }
+                            }
+                        }
+                    }
+                    Label {
+                        visible: roomsList.count === 0
+                        anchors.centerIn: parent
+                        text: tr("no_rooms")
+                        horizontalAlignment: Text.AlignHCenter
+                        color: "#8fa3bf"
+                    }
+                }
+
+                Button {
+                    Layout.fillWidth: true
+                    visible: !root.settingsMode && root.tab === "rooms"
+                    text: tr("new_room")
+                    onClicked: root.openRoomDialog("", "🚪", [])
+                }
+
+                // ----- catégories de settings (colonne de gauche en mode settings) -----
+                ListView {
+                    id: catList
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    visible: root.settingsMode
+                    clip: true
+                    model: root.settingsCategories
+                    currentIndex: root.settingsCatIndex
+                    delegate: Rectangle {
+                        required property int index
+                        required property string modelData
+                        width: catList.width - 12
+                        height: 40
+                        radius: 8
+                        color: root.settingsCatIndex === index ? "#2b3a55" : (index % 2 ? "#1a1d24" : "#171a21")
+                        Label { anchors.centerIn: parent; text: tr(modelData); color: "#eeeeee" }
+                        MouseArea { anchors.fill: parent; onClicked: root.settingsCatIndex = index }
+                    }
+                }
+
+                // ----- bouton settings en bas à gauche -----
+                Button {
+                    Layout.fillWidth: true
+                    text: root.settingsMode ? tr("back") : tr("settings")
+                    onClicked: root.settingsMode = !root.settingsMode
+                }
+            }
+        }
+
+        // ---------- panneau détail lampe ----------
+        Rectangle {
+            id: bulbPane
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            color: "#171a21"
+            radius: 10
+            visible: !root.settingsMode && root.tab === "bulbs" && list.count > 0
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 18
+                spacing: 14
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    ColumnLayout {
+                        spacing: 2
+                        Layout.fillWidth: true
+                        Label { text: root.info.name || "—"; font.pixelSize: 24; font.bold: true; color: "#f5f5f5"; elide: Text.ElideRight; Layout.fillWidth: true }
+                        Label { text: (root.info.host || "") + " · " + tr("model") + " " + (root.info.model || "?"); color: "#8fa3bf"; font.pixelSize: 12 }
+                    }
+                    Rectangle {
+                        width: 20; height: 20; radius: 10
+                        color: root.info.power ? root.info.hex : "#4a4f5a"
+                    }
+                    Label { text: root.info.power ? tr("on") : tr("off"); color: root.info.power ? "#7ee2a8" : "#8fa3bf"; font.bold: true }
+                    Switch {
+                        id: powerSwitch
+                        onToggled: if (!root._syncing) backend.setPower(root.current, checked)
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 24
+
+                    ColorWheel {
+                        id: wheel
+                        Layout.preferredWidth: Math.min(230, bulbPane.width * 0.4)
+                        Layout.preferredHeight: Layout.preferredWidth
+                        Layout.alignment: Qt.AlignVCenter
+                        onColorPicked: (h, s) => {
+                            root.pendingHex = root.hsvToHex(h, s, 1.0)
+                            colorTimer.restart()
+                        }
+                        onReleased: backend.setColor(root.current, root.pendingHex)
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 18
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label { text: tr("brightness"); color: "#c8cfdb" }
+                                Item { Layout.fillWidth: true }
+                                Label { text: Math.round(brightSlider.value) + " %"; color: "#8fa3bf" }
+                            }
+                            Slider {
+                                id: brightSlider
+                                Layout.fillWidth: true
+                                from: 1; to: 100; stepSize: 1
+                                onMoved: brightTimer.restart()
+                                onPressedChanged: if (!pressed) backend.setBrightness(root.current, Math.round(value))
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
+                            // visible aussi pour les strips : le backend émule le CT en RGB
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label {
+                                    text: tr("temp") + (String(root.info.model || "").startsWith("strip") ? " " + tr("temp_emulated") : "")
+                                    color: "#c8cfdb"
+                                }
+                                Item { Layout.fillWidth: true }
+                                Label { text: Math.round(ctSlider.value) + " K"; color: "#8fa3bf" }
+                            }
+                            Slider {
+                                id: ctSlider
+                                Layout.fillWidth: true
+                                from: 1700; to: 6500; stepSize: 50
+                                onMoved: ctTimer.restart()
+                                onPressedChanged: if (!pressed) backend.setCt(root.current, Math.round(value))
+                            }
+                        }
+
+                        Item { Layout.fillHeight: true }
+
+                        Item { Layout.fillHeight: true }
+                    }
+                }
+            }
+        }
+
+        // ---------- panneau détail room ----------
+        Rectangle {
+            id: roomPane
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            color: "#171a21"
+            radius: 10
+            visible: !root.settingsMode && root.tab === "rooms" && root.roomIndex >= 0 && root.currentRoom() !== null
+
+            property var room: root.currentRoom()
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 18
+                spacing: 16
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: ((roomPane.room && roomPane.room.emoji) || "🚪") + " " + (roomPane.room ? roomPane.room.name : ""); font.pixelSize: 24; font.bold: true; color: "#f5f5f5"; elide: Text.ElideRight; Layout.fillWidth: true }
+                    Label { text: (roomPane.room ? roomPane.room.count : 0) + " " + tr("bulbs_unit"); color: "#8fa3bf" }
+                    Button { text: tr("edit"); onClicked: root.openRoomDialog(roomPane.room.name, roomPane.room.emoji, roomPane.room.bulbs) }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Button { text: tr("all_on"); onClicked: backend.roomSetPower(roomPane.room.name, true) }
+                    Button { text: tr("all_off"); onClicked: backend.roomSetPower(roomPane.room.name, false) }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 24
+
+                    ColorWheel {
+                        id: roomWheel
+                        Layout.preferredWidth: Math.min(230, roomPane.width * 0.4)
+                        Layout.preferredHeight: Layout.preferredWidth
+                        Layout.alignment: Qt.AlignVCenter
+                        centerColor: root.roomWheelColor
+                        onColorPicked: (h, s) => {
+                            root.pendingRoomHex = root.hsvToHex(h, s, 1.0)
+                            root.roomWheelColor = root.pendingRoomHex
+                            roomColorTimer.restart()
+                        }
+                        onReleased: { const r = root.currentRoom(); if (r) backend.roomSetColor(r.name, root.pendingRoomHex) }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 18
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label { text: tr("brightness_room"); color: "#c8cfdb" }
+                        Item { Layout.fillWidth: true }
+                        Label { text: Math.round(roomBrightSlider.value) + " %"; color: "#8fa3bf" }
+                    }
+                    Slider {
+                        id: roomBrightSlider
+                        Layout.fillWidth: true
+                        from: 1; to: 100; value: 100
+                        onMoved: roomBrightTimer.restart()
+                        onPressedChanged: if (!pressed && roomPane.room) backend.roomSetBrightness(roomPane.room.name, Math.round(value))
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label { text: tr("temp_room"); color: "#c8cfdb" }
+                        Item { Layout.fillWidth: true }
+                        Label { text: Math.round(roomCtSlider.value) + " K"; color: "#8fa3bf" }
+                    }
+                    Slider {
+                        id: roomCtSlider
+                        Layout.fillWidth: true
+                        from: 1700; to: 6500; stepSize: 50; value: 4000
+                        onMoved: roomCtTimer.restart()
+                        onPressedChanged: if (!pressed && roomPane.room) backend.roomSetCt(roomPane.room.name, Math.round(value))
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Label { text: tr("quick_colors"); color: "#c8cfdb" }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Repeater {
+                            model: ["#FFFFFF", "#FF8800", "#FF0000", "#00FF00", "#00AAFF", "#3366FF", "#FF00FF"]
+                            delegate: Rectangle {
+                                required property string modelData
+                                width: 34; height: 34; radius: 17
+                                color: modelData
+                                border.color: "#00000088"
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: {
+                                        if (roomPane.room) {
+                                            backend.roomSetColor(roomPane.room.name, modelData)
+                                            root.pendingRoomHex = modelData
+                                            root.roomWheelColor = modelData
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                    }
+                }
+
+                Item { Layout.fillHeight: true }
+
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    color: "#8fa3bf"; font.pixelSize: 12
+                    text: roomPane.room ? roomPane.room.bulbs.join(", ") : ""
+                }
+            }
+        }
+
+        // ---------- panneau settings ----------
+        Rectangle {
+            id: settingsPane
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            color: "#171a21"
+            radius: 10
+            visible: root.settingsMode
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 18
+                spacing: 16
+
+                Label { text: tr("settings"); font.pixelSize: 24; font.bold: true; color: "#f5f5f5" }
+                Label { text: tr(root.settingsCategories[root.settingsCatIndex] || "general"); font.pixelSize: 16; color: "#c8cfdb" }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    Label { text: tr("language"); color: "#c8cfdb" }
+                    ComboBox {
+                        id: langCombo
+                        model: ["Français", "English"]
+                        currentIndex: backend ? (backend.lang === "fr" ? 0 : 1) : 1
+                        onActivated: backend.setLanguage(currentIndex === 0 ? "fr" : "en")
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+
+                Item { Layout.fillHeight: true }
+            }
+        }
+    }
+
+    // ---------- dialog création / édition de room ----------
+    Dialog {
+        id: roomDialog
+        modal: true
+        title: root.editingRoom === "" ? tr("new_room_title") : tr("edit_room_title").replace("{n}", root.editingRoom)
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        width: 380
+        anchors.centerIn: parent
+
+        ColumnLayout {
+            width: parent.width
+            spacing: 10
+            TextField {
+                id: roomNameField
+                Layout.fillWidth: true
+                placeholderText: tr("room_name_ph")
+            }
+            Label { text: tr("emoji_label"); color: "#c8cfdb" }
+            Flow {
+                Layout.fillWidth: true
+                spacing: 6
+                Repeater {
+                    model: root.roomEmojis
+                    delegate: Button {
+                        required property string modelData
+                        text: modelData
+                        flat: true
+                        highlighted: root.dialogEmoji === modelData
+                        font.pixelSize: 18
+                        implicitWidth: 40
+                        implicitHeight: 36
+                        onClicked: root.dialogEmoji = modelData
+                    }
+                }
+            }
+            Label { text: tr("bulbs_in_room"); color: "#c8cfdb" }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 220
+                clip: true
+                ColumnLayout {
+                    width: roomDialog.availableWidth
+                    spacing: 4
+                    Repeater {
+                        model: backend ? backend.bulbsModel : null
+                        delegate: CheckBox {
+                            required property string host
+                            required property string name
+                            text: name + "  (" + host + ")"
+                            checked: root.dialogHosts.indexOf(host) >= 0
+                            onToggled: {
+                                let arr = root.dialogHosts.slice()
+                                const i = arr.indexOf(host)
+                                if (checked && i < 0) arr.push(host)
+                                if (!checked && i >= 0) arr.splice(i, 1)
+                                root.dialogHosts = arr
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        onAccepted: {
+            const name = roomNameField.text.trim()
+            if (name)
+                backend.updateRoom(root.editingRoom, name, root.dialogEmoji, root.dialogHosts)
+        }
+    }
+
+    Component.onCompleted: { root.refreshRooms(); root.refreshInfo() }
+}
