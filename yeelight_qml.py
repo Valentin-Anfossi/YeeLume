@@ -264,6 +264,7 @@ class Backend(QObject):
     provBusy = Signal(bool)
     provApJoined = Signal(str)          # ip estimée de la lampe en mode AP
     provJoinDone = Signal(bool, str)
+    quickColorsChanged = Signal("QVariantList")
 
     def __init__(self):
         super().__init__()
@@ -318,6 +319,10 @@ class Backend(QObject):
                 self._apply_found(item)
             elif kind == "refresh_row":
                 self.model.row_changed(item[1])
+            elif kind == "refresh_row":
+                self.model.row_changed(item[1])
+            elif kind == "quickcolors":
+                self.quickColorsChanged.emit(item[1])
             elif kind == "aps":
                 self.provAps.emit(item[1])
             elif kind == "prov_log":
@@ -876,6 +881,33 @@ class Backend(QObject):
             if row >= 0:
                 rows.append(row)
         return rows
+
+    # ---------- quick colors (persistées en config) ----------
+
+    @Slot(result="QVariantList")
+    def quickColors(self):
+        return [str(c) for c in load_config().get("quick_colors", [])]
+
+    @Slot(str)
+    def addQuickColor(self, hexstr):
+        cfg = load_config()
+        qc = [str(c).upper() for c in cfg.get("quick_colors", [])]
+        h = str(hexstr).upper()
+        if h not in qc:
+            qc.append(h)
+        cfg["quick_colors"] = qc
+        save_config(cfg)
+        self._notify_q.put(("quickcolors", qc))
+
+    @Slot()
+    def removeLastQuickColor(self):
+        cfg = load_config()
+        qc = [str(c) for c in cfg.get("quick_colors", [])]
+        if qc:
+            qc.pop()
+        cfg["quick_colors"] = qc
+        save_config(cfg)
+        self._notify_q.put(("quickcolors", qc))
 
     @Slot(str, bool)
     def roomSetPower(self, name, on):
