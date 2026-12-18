@@ -19,6 +19,7 @@ ApplicationWindow {
     property bool _syncing: false
     property int langVersion: 0
     property int onlineCount: 0   // lampes actuellement en ligne (offline cachées de la liste)
+    property bool editingName: false   // édition inline du nom dans la card
 
     function recountOnline() {
         if (!backend) { root.onlineCount = 0; return }
@@ -242,51 +243,18 @@ ApplicationWindow {
                             ColumnLayout {
                                 spacing: 2
                                 Layout.fillWidth: true
-                                Item {
+                                Label {
+                                    text: name
+                                    color: "#eeeeee"; font.bold: true; elide: Text.ElideRight
                                     Layout.fillWidth: true
-                                    height: 28   // assez haut pour que l'input d'édition ne coupe pas le texte
-                                    Label {
-                                        id: nameLbl
-                                        visible: !nameEditor.visible
-                                        anchors.fill: parent
-                                        text: name
-                                        color: "#eeeeee"; font.bold: true; elide: Text.ElideRight
-                                        verticalAlignment: Text.AlignVCenter
-                                    }
-                                    TextField {
-                                        id: nameEditor
-                                        visible: false
-                                        anchors.fill: parent
-                                        text: name
-                                        font.pixelSize: 13
-                                        onAccepted: { if (text.trim()) backend.renameBulb(del.index, text.trim()); visible = false }
-                                        Keys.onEscapePressed: visible = false
-                                        onActiveFocusChanged: if (!activeFocus) visible = false
-                                    }
+                                    verticalAlignment: Text.AlignVCenter
+                                    Layout.fillHeight: true
                                 }
-                                RowLayout {
+                                Label {
+                                    text: host + " · " + (!online ? tr("offline") : (power ? (tr("on") + " · " + bright + "%") : tr("off")))
+                                    color: "#8fa3bf"; font.pixelSize: 11
+                                    elide: Text.ElideRight
                                     Layout.fillWidth: true
-                                    spacing: 4
-                                    Label {
-                                        text: host + " · " + (!online ? tr("offline") : (power ? (tr("on") + " · " + bright + "%") : tr("off")))
-                                        color: "#8fa3bf"; font.pixelSize: 11
-                                        elide: Text.ElideRight
-                                        Layout.fillWidth: true
-                                    }
-                                    Button {
-                                        text: "✏️"
-                                        flat: true
-                                        Layout.preferredWidth: 32
-                                        Layout.preferredHeight: 22
-                                        ToolTip.text: tr("rename")
-                                        ToolTip.visible: hovered
-                                        onClicked: {
-                                            nameEditor.text = name
-                                            nameEditor.visible = true
-                                            nameEditor.forceActiveFocus()
-                                            nameEditor.selectAll()
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -411,7 +379,47 @@ ApplicationWindow {
                     ColumnLayout {
                         spacing: 2
                         Layout.fillWidth: true
-                        Label { text: root.info.name || "—"; font.pixelSize: 24; font.bold: true; color: "#f5f5f5"; elide: Text.ElideRight; Layout.fillWidth: true }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Item {
+                                Layout.fillWidth: true
+                                height: 30
+                                Label {
+                                    visible: !root.editingName
+                                    anchors.fill: parent
+                                    text: root.info.name || "—"
+                                    font.pixelSize: 24; font.bold: true; color: "#f5f5f5"
+                                    elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter
+                                }
+                                TextField {
+                                    id: cardNameEditor
+                                    visible: root.editingName
+                                    anchors.fill: parent
+                                    font.pixelSize: 18
+                                    onAccepted: {
+                                        if (text.trim()) backend.renameBulb(root.current, text.trim())
+                                        root.editingName = false
+                                    }
+                                    Keys.onEscapePressed: root.editingName = false
+                                    onActiveFocusChanged: if (!activeFocus) root.editingName = false
+                                }
+                            }
+                            Button {
+                                text: "✏️"
+                                flat: true
+                                Layout.preferredWidth: 32
+                                Layout.preferredHeight: 28
+                                ToolTip.text: tr("rename")
+                                ToolTip.visible: hovered
+                                onClicked: {
+                                    cardNameEditor.text = root.info.name || ""
+                                    root.editingName = true
+                                    cardNameEditor.forceActiveFocus()
+                                    cardNameEditor.selectAll()
+                                }
+                            }
+                        }
                         Label { text: (root.info.host || "") + " · " + tr("model") + " " + (root.info.model || "?"); color: "#8fa3bf"; font.pixelSize: 12 }
                     }
                     Label { text: root.info.power ? tr("on") : tr("off"); color: root.info.power ? "#7ee2a8" : "#8fa3bf"; font.bold: true }
