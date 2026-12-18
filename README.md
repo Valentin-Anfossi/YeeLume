@@ -13,6 +13,8 @@ Desktop app + CLI to control **Yeelight** lamps on your LAN. Bilingual EN/FR, au
 
 In the official **Yeelight Android/iOS app**, open each lamp → settings → enable **"Local control" / "Contrôle local"** (LAN mode). Without it, the lamp only answers to Yeelight's cloud and YeeLume won't see it on the network.
 
+No access to the app? Pair the lamp **locally** instead (see below) — YeeLume's wizard does it without any account.
+
 ## Install
 
 **Option A — AppImage (no deps to install):**
@@ -42,7 +44,15 @@ python3 yeelight_qml.py        # GUI app (or launch "YeeLume" from the menu / th
 ./yeelight on 192.168.1.40    # CLI: power / bright 80 / rgb 255 128 0 / ct 4000 / flow ...
 ```
 
-## Provision a new / factory-reset lamp (no Yeelight app needed)
+## Local pairing (no official app / no account needed)
+
+YeeLume can pair a lamp **entirely locally** — useful if you don't have access to the
+Yeelight app or its cloud account (shared lamp, second-hand bulb, no phone handy…).
+
+⚠️ **Local pairing and cloud pairing are mutually exclusive** (on most firmwares):
+a locally-paired lamp is controlled only over your LAN (it is *not* bound to any
+Yeelight cloud account), and a cloud-paired lamp may refuse local commands unless
+LAN Control is enabled. Pick one mode per lamp.
 
 A reset lamp broadcasts an open AP `yeelink-light-*` (reset = 5× on/off). Fully local, via miIO (UDP 54321):
 

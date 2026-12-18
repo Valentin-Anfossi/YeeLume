@@ -186,15 +186,6 @@ ApplicationWindow {
                         highlighted: root.tab === "rooms"
                         onClicked: { root.tab = "rooms"; root.refreshRooms() }
                     }
-                    Button {
-                        text: "🔄"
-                        flat: true
-                        Layout.preferredWidth: 38
-                        visible: !root.settingsMode
-                        ToolTip.text: tr("refresh")
-                        ToolTip.visible: hovered
-                        onClicked: backend.discover()
-                    }
                 }
 
                 // ----- liste des lampes -----
