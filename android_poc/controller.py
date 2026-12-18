@@ -150,7 +150,7 @@ class BulbController:
             val = int(str(hexstr).lstrip("#"), 16)
         except ValueError:
             return False
-        return self._apply(host, lambda: b.rgb(val, "smooth", 400),
+        return self._apply(host, lambda: b.rgb(val, effect="smooth", duration=400),
                            {"rgb": str(val), "color_mode": "2"})
 
     def set_ct(self, host, kelvin):
@@ -164,7 +164,7 @@ class BulbController:
         if model.startswith("strip"):
             r, g, bl = yeelume.kelvin_to_rgb(kelvin + yeelume.STRIP_CT_OFFSET_K)
             val = (r << 16) | (g << 8) | bl
-            return self._apply(host, lambda: b.rgb(val, "smooth", 400),
+            return self._apply(host, lambda: b.rgb(val, effect="smooth", duration=400),
                                {"ct": str(kelvin), "color_mode": "1", "rgb": str(val)})
         return self._apply(host, lambda: b.ct(kelvin, "smooth", 400),
                            {"ct": str(kelvin), "color_mode": "1"})
