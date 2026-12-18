@@ -7,8 +7,7 @@
 
 Desktop app + CLI to control **Yeelight** lamps on your LAN. Bilingual EN/FR, auto-discovery, rooms, color wheel, brightness, color temperature (emulated on strips).
 
-![bulbs](screenshots/bulbs.png) ![rooms](screenshots/rooms.png) ![settings](screenshots/settings.png)
-
+![bulbs](screenshots/bulbs.png)
 ## Install
 
 ```bash
