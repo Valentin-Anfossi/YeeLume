@@ -94,6 +94,11 @@ ApplicationWindow {
                 root.current = backend.bulbsModel.rowCount() - 1
             root.refreshInfo()
         }
+        function onRowsRemoved() {
+            if (backend && root.current >= backend.bulbsModel.rowCount())
+                root.current = backend.bulbsModel.rowCount() - 1
+            root.refreshInfo()
+        }
     }
     Connections {
         target: backend
@@ -412,6 +417,15 @@ ApplicationWindow {
                         color: root.info.power ? root.info.hex : "#4a4f5a"
                     }
                     Label { text: root.info.power ? tr("on") : tr("off"); color: root.info.power ? "#7ee2a8" : "#8fa3bf"; font.bold: true }
+                    Button {
+                        text: "🗑"
+                        flat: true
+                        Layout.preferredWidth: 34
+                        Layout.preferredHeight: 28
+                        ToolTip.text: tr("forget_tip")
+                        ToolTip.visible: hovered
+                        onClicked: forgetDialog.open()
+                    }
                     Switch {
                         id: powerSwitch
                         onToggled: if (!root._syncing) backend.setPower(root.current, checked)
@@ -780,6 +794,23 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    // ---------- confirmation suppression lampe ----------
+    Dialog {
+        id: forgetDialog
+        modal: true
+        title: tr("forget_title").replace("{n}", root.info.name || root.info.host || "")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        width: 400
+        anchors.centerIn: parent
+        Label {
+            width: parent.width
+            wrapMode: Text.WordWrap
+            color: "#c8cfdb"
+            text: tr("forget_msg").replace("{n}", root.info.name || "").replace("{ip}", root.info.host || "")
+        }
+        onAccepted: backend.removeBulb(root.current)
     }
 
     // ---------- dialog création / édition de room ----------

@@ -94,6 +94,9 @@ TRANSLATIONS = {
         "prov_close": "Fermer",
         "prov_conn_ap": "Connecté à l'AP de la lampe (IP: {ip})",
         "prov_step_wifi": "Renseigne TON WiFi, puis appaire :",
+        "forget_tip": "Retirer de la liste", "forget_title": "Retirer « {n} » ?",
+        "forget_msg": "La lampe « {n} » ({ip}) sera retirée de la liste et de ses rooms. Rien n'est changé sur la lampe elle-même.",
+        "forgot": "« {n} » ({host}) retirée de la liste",
     },
     "en": {
         "search": "🔍 Search", "all_on": "All ON", "all_off": "All OFF",
@@ -142,6 +145,9 @@ TRANSLATIONS = {
         "prov_close": "Close",
         "prov_conn_ap": "Connected to the lamp's AP (IP: {ip})",
         "prov_step_wifi": "Enter YOUR WiFi, then pair:",
+        "forget_tip": "Remove from list", "forget_title": "Remove « {n} »?",
+        "forget_msg": "Lamp « {n} » ({ip}) will be removed from the list and its rooms. Nothing is changed on the lamp itself.",
+        "forgot": "« {n} » ({host}) removed from the list",
     },
 }
 
@@ -218,6 +224,12 @@ class BulbModel(QAbstractListModel):
 
     def row_changed(self, row):
         self.dataChanged.emit(self.index(row), self.index(row), list(ROLE_KEYS.keys()))
+
+    def remove_row(self, row):
+        if 0 <= row < len(self._rows):
+            self.beginRemoveRows(QModelIndex(), row, row)
+            self._rows.pop(row)
+            self.endRemoveRows()
 
     def find_row(self, host):
         for i, rec in enumerate(self._rows):
@@ -670,6 +682,28 @@ class Backend(QObject):
         if bulb is not None:
             self._pool.submit(self._safe, lambda: bulb.set_name(name))
         self._notify_q.put(("status", self._tr("renamed", host=rec["host"], name=name)))
+
+    # ---------- retirer une lampe ----------
+
+    @Slot(int)
+    def removeBulb(self, row):
+        rec = self.model.row(row)
+        if rec is None:
+            return
+        host, name = rec["host"], rec["name"]
+        cfg = load_config()
+        cfg["bulbs"] = [b for b in cfg.get("bulbs", []) if b.get("ip") != host]
+        for r in cfg.get("rooms", []):
+            r["bulbs"] = [h for h in r.get("bulbs", []) if h != host]
+        save_config(cfg)
+        bulb = rec["bulb"]
+        if bulb is not None:
+            try:
+                bulb.close()
+            except Exception:
+                pass
+        self.model.remove_row(row)
+        self._notify_q.put(("status", self._tr("forgot", n=name, host=host)))
 
     # ---------- rooms ----------
 
