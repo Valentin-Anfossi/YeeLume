@@ -224,8 +224,10 @@ ApplicationWindow {
                             spacing: 10
                             Rectangle {
                                 width: 16; height: 16; radius: 8
-                                color: power ? hex : "#4a4f5a"
-                                border.color: "#00000066"
+                                // pastille simple : or vif quand allumée, grise sinon
+                                color: power ? "#FFD700" : "#4a4f5a"
+                                border.color: power ? "#FFF3B0" : "#00000066"
+                                border.width: power ? 2 : 1
                             }
                             ColumnLayout {
                                 spacing: 2

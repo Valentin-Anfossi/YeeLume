@@ -653,6 +653,7 @@ class Backend(QObject):
             # même si la notif de la lampe est incomplète
             try:
                 b.props["rgb"] = str(int(hexstr.lstrip("#"), 16))
+                b.props["color_mode"] = "2"   # couleur envoyée -> mode RGB (notif souvent incomplète)
                 b.props["color_mode"] = "2"
             except (TypeError, ValueError):
                 pass

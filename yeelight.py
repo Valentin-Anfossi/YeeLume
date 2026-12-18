@@ -83,6 +83,15 @@ class Bulb:
         self._listeners.append(cb)
 
     def _emit(self, params):
+        # vieux firmwares : la notif après set_ct ne contient que {"ct": ...} sans
+        # color_mode — on infère le mode depuis la valeur reçue
+        if "color_mode" not in params:
+            if "rgb" in params:
+                params = dict(params, color_mode="2")
+            elif "hue" in params:
+                params = dict(params, color_mode="3")
+            elif "ct" in params:
+                params = dict(params, color_mode="1")
         self.props.update(params)
         for cb in list(self._listeners):
             try:
@@ -161,6 +170,11 @@ class Bulb:
         props = list(props or PROPS_ALL)
         res = self.call("get_prop", props)
         d = dict(zip(props, res))
+        # vieux firmwares : get_prop rapporte un color_mode peu fiable (il peut rester
+        # bloqué sur une vieille valeur). Une fois le mode connu localement (notifs
+        # push ou commande envoyée), on ne l'écrase pas par get_prop.
+        if "color_mode" in d and "color_mode" in self.props:
+            d["color_mode"] = self.props["color_mode"]
         self.props.update(d)
         return d
 
