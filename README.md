@@ -13,6 +13,8 @@ Desktop app + CLI to control **Yeelight** lamps on your LAN. Bilingual EN/FR, au
 
 In the official **Yeelight Android/iOS app**, open each lamp → settings → enable **"Local control" / "Contrôle local"** (LAN mode). Without it, the lamp only answers to Yeelight's cloud and YeeLume won't see it on the network.
 
+No access to the app? Pair the lamp **locally** instead (see below) — YeeLume's wizard does it without any account.
+
 ## Install
 
 **Option A — AppImage (no deps to install):**
@@ -42,6 +44,32 @@ python3 yeelight_qml.py        # GUI app (or launch "YeeLume" from the menu / th
 ./yeelight on 192.168.1.40    # CLI: power / bright 80 / rgb 255 128 0 / ct 4000 / flow ...
 ```
 
-Config: `~/.config/yeelight-kde/config.json` (lamps, rooms, language). Tests with a mock server: `cd tests && python3 harness_rooms.py`.
+## Local pairing (no official app / no account needed)
+
+YeeLume can pair a lamp **entirely locally** — useful if you don't have access to the
+Yeelight app or its cloud account (shared lamp, second-hand bulb, no phone handy…).
+
+⚠️ **Local pairing and cloud pairing are mutually exclusive** (on most firmwares):
+a locally-paired lamp is controlled only over your LAN (it is *not* bound to any
+Yeelight cloud account), and a cloud-paired lamp may refuse local commands unless
+LAN Control is enabled. Pick one mode per lamp.
+
+A reset lamp broadcasts an open AP `yeelink-light-*` (reset = 5× on/off). Fully local, via miIO (UDP 54321):
+
+In the GUI: **＋ Add a lamp** button (bulbs tab) opens a wizard that does all of this for you.
+
+Or from the CLI:
+
+```bash
+yeelight aps                                  # list setup-mode APs
+yeelight join-ap yeelink-light-colorX_miap1234   # connect this PC to the lamp's AP (nmcli)
+yeelight onboard "MyWifi" --psk "***" --reconnect "MyWifi"
+#   → reads the lamp token, saves it 0600 in ~/.config/yeelight-kde/tokens/,
+#     sends set_ps cfg_lan_ctrl=1 (LAN Control ON) + miIO.config_router (your WiFi)
+yeelight discover                             # the lamp now shows up on your network
+yeelight lanctl 192.168.1.50 on --device-id <hex>   # toggle LAN control later
+```
+
+Config: `~/.config/yeelight-kde/config.json` (lamps, rooms, language). Tests with mock servers: `cd tests && python3 harness_rooms.py && python3 harness_provision.py`.
 
 MIT

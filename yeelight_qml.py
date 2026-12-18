@@ -49,9 +49,14 @@ TRANSLATIONS = {
     "fr": {
         "search": "🔍 Rechercher", "all_on": "Tout ON", "all_off": "Tout OFF",
         "tab_bulbs": "💡 Lampes", "tab_rooms": "🚪 Rooms",
-        "new_room": "＋ Nouvelle room", "no_bulbs": "Aucune lampe\nClique sur 🔍 Rechercher",
+        "new_room": "＋ Nouvelle room",
         "offline": "hors ligne", "on": "ON", "off": "OFF", "rename": "Renommer", "model": "modèle",
-        "edit": "✎ Modifier", "delete": "🗑 Supprimer",
+        "edit": "✎ Modifier", "delete": "Supprimer",
+        "room_on": "Room ON", "room_off": "Room OFF",
+        "del_room_tip": "Supprimer la room", "del_room_title": "Supprimer la room « {n} » ?",
+        "del_room_msg": "La room « {n} » sera supprimée (les lampes elles-mêmes ne sont pas touchées).",
+        "room_name_required": "Hé ! Il faut un nom pour créer ou modifier une room 🙂",
+        "ok": "OK", "cancel": "Annuler",
         "no_rooms": "Aucune room\nCrée-en une avec ＋", "bulbs_unit": "lampe(s)",
         "brightness": "Luminosité", "brightness_room": "Luminosité de la room",
         "temp": "Température", "temp_emulated": "(émulée)", "temp_room": "Température de la room",
@@ -72,13 +77,42 @@ TRANSLATIONS = {
         "ct_set": "{name} → {k} K", "ct_emulated": "{name} → {k} K (émulé en RGB #{c})",
         "flow_on": "{name} → flow ON", "flow_off": "{name} → flow OFF",
         "lang_saved": "Langue enregistrée : {lang}",
+        "add_lamp": "＋ Ajouter une lampe",
+        "prov_title": "Ajouter une lampe (provisionnement WiFi)",
+        "prov_hint": "Reset la lampe (5× on/off) pour qu'elle diffuse un WiFi « yeelink-* », puis scanne.",
+        "prov_note": "⚠️ Se connecter à l'AP de la lampe coupe ton WiFi temporairement.",
+        "prov_scan": "Scanner les AP", "prov_no_ap": "Aucun AP yeelink trouvé — la lampe est-elle en mode setup ?",
+        "prov_join": "Se connecter à cet AP",
+        "prov_ssid": "Nom de TON WiFi (SSID)", "prov_psk": "Mot de passe WiFi",
+        "prov_reconnect_ph": "Connexion WiFi à réactiver après (nmcli, optionnel)",
+        "prov_start": "Provisionner",
+        "prov_joining": "→ connexion à l'AP « {ssid} »…",
+        "prov_joined": "✓ connecté à l'AP de la lampe (IP estimée: {ip})",
+        "prov_running": "→ handshake miIO vers {ip}:54321…",
+        "prov_reconnected": "✓ reconnecté à « {name} »",
+        "refresh": "Rafraîchir",
+        "no_bulbs": "Aucune lampe\nClique sur 🔄 Rafraîchir",
+        "prov_pair": "Appairer",
+        "prov_wait": "Appairage en cours…",
+        "prov_success": "✓ Lampe appairée ! LAN Control activé, elle rejoint ton WiFi…",
+        "prov_done_fail": "✗ Échec de l'appairage — voir le log ci-dessous.",
+        "prov_close": "Fermer",
+        "prov_conn_ap": "Connecté à l'AP de la lampe (IP: {ip})",
+        "prov_step_wifi": "Renseigne TON WiFi, puis appaire :",
+        "migrated": "💡 « {n} » retrouvée : IP {old} → {new} (entrée migrée)",
+        "dup_name": "⚠️ nom « {n} » en double : {ips} — nettoie avec 🗑 si besoin",
     },
     "en": {
         "search": "🔍 Search", "all_on": "All ON", "all_off": "All OFF",
         "tab_bulbs": "💡 Bulbs", "tab_rooms": "🚪 Rooms",
-        "new_room": "＋ New room", "no_bulbs": "No bulb\nClick 🔍 Search",
+        "new_room": "＋ New room", "no_bulbs": "No bulb\nClick 🔄 Refresh",
         "offline": "offline", "on": "ON", "off": "OFF", "rename": "Rename", "model": "model",
-        "edit": "✎ Edit", "delete": "🗑 Delete",
+        "edit": "✎ Edit", "delete": "Delete",
+        "room_on": "Room ON", "room_off": "Room OFF",
+        "del_room_tip": "Delete room", "del_room_title": "Delete room « {n} »?",
+        "del_room_msg": "Room « {n} » will be deleted (the lamps themselves are not touched).",
+        "room_name_required": "Hey! A name is required to create or edit a room 🙂",
+        "ok": "OK", "cancel": "Cancel",
         "no_rooms": "No room\nCreate one with ＋", "bulbs_unit": "bulb(s)",
         "brightness": "Brightness", "brightness_room": "Room brightness",
         "temp": "Temperature", "temp_emulated": "(emulated)", "temp_room": "Room temperature",
@@ -99,6 +133,29 @@ TRANSLATIONS = {
         "ct_set": "{name} → {k} K", "ct_emulated": "{name} → {k} K (emulated as RGB #{c})",
         "flow_on": "{name} → flow ON", "flow_off": "{name} → flow OFF",
         "lang_saved": "Language saved: {lang}",
+        "add_lamp": "＋ Add a lamp",
+        "prov_title": "Add a lamp (WiFi provisioning)",
+        "prov_hint": "Factory-reset the lamp (5× on/off) until it broadcasts a « yeelink-* » WiFi, then scan.",
+        "prov_note": "⚠️ Connecting to the lamp's AP drops your WiFi temporarily.",
+        "prov_scan": "Scan APs", "prov_no_ap": "No yeelink AP found — is the lamp in setup mode?",
+        "prov_join": "Connect to this AP",
+        "prov_ssid": "Your WiFi name (SSID)", "prov_psk": "WiFi password",
+        "prov_reconnect_ph": "WiFi connection to restore afterwards (nmcli, optional)",
+        "prov_start": "Provision",
+        "prov_joining": "→ connecting to AP « {ssid} »…",
+        "prov_joined": "✓ connected to the lamp's AP (estimated IP: {ip})",
+        "prov_running": "→ miIO handshake to {ip}:54321…",
+        "prov_reconnected": "✓ reconnected to « {name} »",
+        "refresh": "Refresh",
+        "prov_pair": "Pair",
+        "prov_wait": "Pairing…",
+        "prov_success": "✓ Lamp paired! LAN Control ON, joining your WiFi…",
+        "prov_done_fail": "✗ Pairing failed — see log below.",
+        "prov_close": "Close",
+        "prov_conn_ap": "Connected to the lamp's AP (IP: {ip})",
+        "prov_step_wifi": "Enter YOUR WiFi, then pair:",
+        "migrated": "💡 « {n} » found again: IP {old} → {new} (entry migrated)",
+        "dup_name": "⚠️ duplicate name « {n} »: {ips} — clean up with 🗑 if needed",
     },
 }
 
@@ -192,6 +249,13 @@ class Backend(QObject):
     scanStarted = Signal()
     scanFinished = Signal()
     roomsChanged = Signal()
+    # provisioning wizard
+    provAps = Signal("QVariantList")
+    provLog = Signal(str)
+    provDone = Signal(bool, str)
+    provBusy = Signal(bool)
+    provApJoined = Signal(str)          # ip estimée de la lampe en mode AP
+    provJoinDone = Signal(bool, str)
 
     def __init__(self):
         super().__init__()
@@ -243,6 +307,18 @@ class Backend(QObject):
                 self._attach_bulb(item[1])
             elif kind == "found":
                 self._apply_found(item)
+            elif kind == "aps":
+                self.provAps.emit(item[1])
+            elif kind == "prov_log":
+                self.provLog.emit(item[1])
+            elif kind == "prov_done":
+                self.provDone.emit(item[1], item[2])
+            elif kind == "prov_busy":
+                self.provBusy.emit(item[1])
+            elif kind == "prov_ap_joined":
+                self.provApJoined.emit(item[1])
+            elif kind == "prov_join_done":
+                self.provJoinDone.emit(item[1], item[2])
         # 2) détecte les changements de props (notifications + get_props) et émet dataChanged
         for i, rec in enumerate(self.model._rows):
             b = rec["bulb"]
@@ -414,20 +490,133 @@ class Backend(QObject):
             cfg = load_config()
             found = discover(cfg.get("subnets", "auto"))
             known = {x["ip"]: x for x in cfg.get("bulbs", [])}
-            merged = []
+            orig_hosts = set(known)
+            by_name = {}
+            for ip, spec in known.items():
+                nm = (spec.get("name") or "").strip().lower()
+                if nm:
+                    by_name.setdefault(nm, ip)
+            merged, migrated, dup_warn = [], [], []
             for b in found:
-                name = known.get(b.host, {}).get("name") or b.props.get("name") or b.host
-                merged.append({"ip": b.host, "name": name})
+                dev = (b.props.get("name") or "").strip().lower()
+                spec = known.get(b.host)
+                name = (spec or {}).get("name") or b.props.get("name") or b.host
+                # même nom d'appareil qu'une entrée connue à une autre IP → la lampe
+                # a changé d'IP (re-pairing, DHCP) : on migre l'ancienne entrée
+                if spec is None and dev and dev in by_name:
+                    old_ip = by_name[dev]
+                    if old_ip in known and old_ip != b.host:
+                        known[old_ip]["ip"] = b.host
+                        known[b.host] = known.pop(old_ip)
+                        for r in cfg.get("rooms", []):
+                            r["bulbs"] = [b.host if h == old_ip else h for h in r.get("bulbs", [])]
+                        migrated.append((name, old_ip, b.host))
+                        spec = known[b.host]
+                merged.append({"ip": b.host, "name": (spec or {}).get("name") or name})
+            # avertissement si le même nom apparaît sur deux IP
+            seen = {}
+            for m in merged:
+                nm = (m["name"] or "").strip().lower()
+                if nm:
+                    if nm in seen:
+                        dup_warn.append((m["name"], seen[nm], m["ip"]))
+                    else:
+                        seen[nm] = m["ip"]
             for ip, spec in known.items():
                 if ip not in {m["ip"] for m in merged}:
                     merged.append(spec)
-            new_hosts = [b.host for b in found if b.host not in known]
+            new_hosts = [b.host for b in found
+                         if b.host not in orig_hosts and b.host not in {m[2] for m in migrated}]
             cfg["bulbs"] = merged
             save_config(cfg)
+            for name, old_ip, new_ip in migrated:
+                self._notify_q.put(("status", self._tr("migrated", n=name, old=old_ip, new=new_ip)))
+            for name, ip1, ip2 in dup_warn:
+                self._notify_q.put(("status", self._tr("dup_name", n=name, ips=f"{ip1}, {ip2}")))
             self._notify_q.put(("found", [b.host for b in found], new_hosts))
             for b in found:
                 b.close()
         threading.Thread(target=work, daemon=True).start()
+
+    # ---------- provisioning wizard (lampe reset, softAP) ----------
+
+    def _prov_thread(self, fn):
+        def work():
+            self._notify_q.put(("prov_busy", True))
+            try:
+                fn()
+            except Exception as e:
+                self._notify_q.put(("prov_log", f"✗ {e}"))
+                self._notify_q.put(("prov_done", False, str(e)))
+            finally:
+                self._notify_q.put(("prov_busy", False))
+        threading.Thread(target=work, daemon=True).start()
+
+    @Slot()
+    def scanAps(self):
+        import provision
+        def work():
+            try:
+                aps = provision.scan_aps(log=lambda m: None)
+                self._notify_q.put(("aps", aps))
+            except Exception as e:
+                self._notify_q.put(("prov_log", f"✗ {e}"))
+        self._prov_thread(work)
+
+    @Slot(str)
+    def joinAp(self, ssid):
+        import provision, miio, time as _t
+        def work():
+            try:
+                self._prev_conn = provision.current_connection()   # WiFi à restaurer après
+                self._notify_q.put(("prov_log", self._tr("prov_joining", ssid=ssid)))
+                provision.join_ap(ssid)
+                _t.sleep(1.5)
+                self._setup_ip = miio.guess_setup_ip()
+                self._notify_q.put(("prov_log", self._tr("prov_joined", ip=self._setup_ip)))
+                self._notify_q.put(("prov_join_done", True, self._setup_ip))
+                self._notify_q.put(("prov_ap_joined", self._setup_ip))
+            except Exception as e:
+                self._notify_q.put(("prov_log", f"✗ {e}"))
+                self._notify_q.put(("prov_join_done", False, str(e)))
+        self._prov_thread(work)
+
+    @Slot(str, str)
+    def runOnboard(self, ssid, psk):
+        import provision, miio
+        def work():
+            ok = True
+            try:
+                ip = getattr(self, "_setup_ip", None) or miio.guess_setup_ip()
+                self._notify_q.put(("prov_log", self._tr("prov_running", ip=ip)))
+                provision.onboard(ip, ssid, psk, lan_control=True,
+                                  log=lambda m: self._notify_q.put(("prov_log", m)))
+            except Exception as e:
+                ok = False
+                self._notify_q.put(("prov_log", f"✗ {e}"))
+            finally:
+                # dans tous les cas : quitter l'AP de la lampe et revenir au WiFi normal
+                prev = getattr(self, "_prev_conn", None)
+                if prev:
+                    try:
+                        provision.reconnect(prev)
+                        self._notify_q.put(("prov_log", self._tr("prov_reconnected", name=prev)))
+                    except Exception as e:
+                        self._notify_q.put(("prov_log", f"✗ reconnect: {e}"))
+            self._notify_q.put(("prov_done", ok,
+                                self._tr("prov_success" if ok else "prov_done_fail")))
+            self.discover()   # succès ou échec → on re-scanne le réseau
+        self._prov_thread(work)
+
+    @Slot(str, str, bool, result=bool)
+    def lanctl(self, ip, device_id, on):
+        import provision
+        try:
+            token = provision.load_token(device_id)
+            return provision.lan_control(ip, token, on, log=lambda m: None)
+        except Exception as e:
+            self._notify_q.put(("status", f"lanctl: {e}"))
+            return False
 
     @Slot(int, bool)
     def setPower(self, row, on):

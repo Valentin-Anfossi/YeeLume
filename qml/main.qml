@@ -18,6 +18,21 @@ ApplicationWindow {
     property string pendingHex: "#FFFFFF"
     property bool _syncing: false
     property int langVersion: 0
+    property int onlineCount: 0   // lampes actuellement en ligne (offline cachées de la liste)
+
+    function recountOnline() {
+        if (!backend) { root.onlineCount = 0; return }
+        const n = backend.bulbsModel.rowCount()
+        let c = 0, first = -1
+        for (let i = 0; i < n; i++) {
+            if (backend.bulbInfo(i).online) { c++; if (first < 0) first = i }
+        }
+        root.onlineCount = c
+        // si la sélection courante est tombée offline, on resélectionne la 1ʳᵉ online
+        if (c > 0 && root.current >= 0 && root.current < n && !backend.bulbInfo(root.current).online)
+            root.current = first
+        root.refreshInfo()
+    }
 
     // tr(key): binding dépend de langVersion pour se réévaluer au changement de langue
     function tr(key) { return (root.langVersion, backend ? backend.t(key) : key) }
@@ -88,12 +103,13 @@ ApplicationWindow {
 
     Connections {
         target: backend ? backend.bulbsModel : null
-        function onDataChanged() { root.refreshInfo(); if (root.tab === "rooms") root.updateRoomWheel() }
+        function onDataChanged() { root.recountOnline(); if (root.tab === "rooms") root.updateRoomWheel() }
         function onModelReset() {
             if (backend && root.current >= backend.bulbsModel.rowCount())
                 root.current = backend.bulbsModel.rowCount() - 1
-            root.refreshInfo()
+            root.recountOnline()
         }
+        function onRowsRemoved() { root.recountOnline() }
     }
     Connections {
         target: backend
@@ -101,6 +117,12 @@ ApplicationWindow {
         function onScanFinished() { root.refreshInfo() }
         function onRoomsChanged() { root.refreshRooms() }
         function onLanguageChanged() { root.langVersion++ }
+        function onProvAps(list) { provDialog.aps = list }
+        function onProvLog(s) { provDialog.log += s + "\n" }
+        function onProvDone(ok, msg) { provDialog.log += (ok ? "✓ " : "✗ ") + msg + "\n"; provDialog.step = 2; provDialog.resultOk = ok }
+        function onProvBusy(b) { provDialog.busy = b }
+        function onProvApJoined(ip) { provDialog.lampIp = ip }
+        function onProvJoinDone(ok, msg) { if (ok) provDialog.step = 1; else provDialog.log += "✗ " + msg + "\n" }
     }
 
     // envois throttlés pendant les drags
@@ -126,7 +148,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 elide: Text.ElideRight
             }
-            Button { text: tr("search"); onClicked: backend.discover() }
+            Button { text: "🔄 " + tr("refresh"); onClicked: backend.discover() }
             Button { text: tr("all_on"); onClicked: backend.allOn() }
             Button { text: tr("all_off"); onClicked: backend.allOff() }
         }
@@ -185,7 +207,8 @@ ApplicationWindow {
                         required property int bright
                         required property string hex
                         width: list.width - 12
-                        height: 66
+                        height: online ? 66 : 0     // offline cachées de la liste
+                        visible: online
                         radius: 8
                         opacity: online ? 1.0 : 0.45
                         color: list.currentIndex === index ? "#2b3a55" : (index % 2 ? "#1a1d24" : "#171a21")
@@ -257,7 +280,7 @@ ApplicationWindow {
                         }
                     }
                     Label {
-                        visible: list.count === 0
+                        visible: root.onlineCount === 0
                         anchors.centerIn: parent
                         text: tr("no_bulbs")
                         horizontalAlignment: Text.AlignHCenter
@@ -299,21 +322,8 @@ ApplicationWindow {
                                 color: "#eeeeee"
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
-                            }
-                            RowLayout {
-                                spacing: 4
-                                Button {
-                                    text: tr("edit")
-                                    flat: true
-                                    implicitHeight: 24
-                                    onClicked: root.openRoomDialog(name, emoji, bulbs)
-                                }
-                                Button {
-                                    text: tr("delete")
-                                    flat: true
-                                    implicitHeight: 24
-                                    onClicked: backend.deleteRoom(name)
-                                }
+                                verticalAlignment: Text.AlignVCenter
+                                Layout.fillHeight: true
                             }
                         }
                     }
@@ -331,6 +341,13 @@ ApplicationWindow {
                     visible: !root.settingsMode && root.tab === "rooms"
                     text: tr("new_room")
                     onClicked: root.openRoomDialog("", "🚪", [])
+                }
+
+                Button {
+                    Layout.fillWidth: true
+                    visible: !root.settingsMode && root.tab === "bulbs"
+                    text: tr("add_lamp")
+                    onClicked: provDialog.open()
                 }
 
                 // ----- catégories de settings (colonne de gauche en mode settings) -----
@@ -370,7 +387,7 @@ ApplicationWindow {
             Layout.fillHeight: true
             color: "#171a21"
             radius: 10
-            visible: !root.settingsMode && root.tab === "bulbs" && list.count > 0
+            visible: !root.settingsMode && root.tab === "bulbs" && root.onlineCount > 0
 
             ColumnLayout {
                 anchors.fill: parent
@@ -486,13 +503,20 @@ ApplicationWindow {
                     Label { text: ((roomPane.room && roomPane.room.emoji) || "🚪") + " " + (roomPane.room ? roomPane.room.name : ""); font.pixelSize: 24; font.bold: true; color: "#f5f5f5"; elide: Text.ElideRight; Layout.fillWidth: true }
                     Label { text: (roomPane.room ? roomPane.room.count : 0) + " " + tr("bulbs_unit"); color: "#8fa3bf" }
                     Button { text: tr("edit"); onClicked: root.openRoomDialog(roomPane.room.name, roomPane.room.emoji, roomPane.room.bulbs) }
+                    Button {
+                        text: tr("delete")
+                        flat: true
+                        ToolTip.text: tr("del_room_tip")
+                        ToolTip.visible: hovered
+                        onClicked: roomDelDialog.open()
+                    }
                 }
 
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
-                    Button { text: tr("all_on"); onClicked: backend.roomSetPower(roomPane.room.name, true) }
-                    Button { text: tr("all_off"); onClicked: backend.roomSetPower(roomPane.room.name, false) }
+                    Button { text: tr("room_on"); onClicked: backend.roomSetPower(roomPane.room.name, true) }
+                    Button { text: tr("room_off"); onClicked: backend.roomSetPower(roomPane.room.name, false) }
                 }
 
                 RowLayout {
@@ -631,14 +655,182 @@ ApplicationWindow {
         }
     }
 
+    // ---------- wizard provisioning (lampe reset), en 3 étapes ----------
+    Dialog {
+        id: provDialog
+        modal: true
+        title: tr("prov_title")
+        width: 480
+        anchors.centerIn: parent
+        property var aps: []
+        property string log: ""
+        property bool busy: false
+        property int sel: -1
+        property int step: 0            // 0 = scan AP, 1 = WiFi + pair, 2 = résultat
+        property string lampIp: ""
+        property bool resultOk: false
+
+        onOpened: { aps = []; log = ""; sel = -1; busy = false; step = 0; lampIp = ""; resultOk = false }
+
+        ColumnLayout {
+            width: parent.width
+            spacing: 8
+
+            // ---- étape 0 : instructions + scan des AP ----
+            ColumnLayout {
+                visible: provDialog.step === 0
+                Layout.fillWidth: true
+                spacing: 8
+                Label {
+                    Layout.fillWidth: true
+                    text: tr("prov_hint"); wrapMode: Text.WordWrap
+                    color: "#8fa3bf"; font.pixelSize: 12
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: tr("prov_note"); wrapMode: Text.WordWrap
+                    color: "#e0a060"; font.pixelSize: 12
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Button {
+                        text: tr("prov_scan")
+                        enabled: !provDialog.busy
+                        onClicked: backend.scanAps()
+                    }
+                    BusyIndicator { running: provDialog.busy; visible: provDialog.busy; implicitWidth: 24; implicitHeight: 24 }
+                    Item { Layout.fillWidth: true }
+                }
+                ListView {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(110, Math.max(30, 28 * provDialog.aps.length))
+                    clip: true
+                    model: provDialog.aps
+                    delegate: Rectangle {
+                        required property string modelData
+                        required property int index
+                        width: ListView.view.width; height: 28; radius: 6
+                        color: provDialog.sel === index ? "#2b3a55" : "transparent"
+                        Label { anchors.centerIn: parent; text: modelData; color: "#eeeeee" }
+                        MouseArea { anchors.fill: parent; onClicked: provDialog.sel = index }
+                    }
+                    Label {
+                        visible: provDialog.aps.length === 0 && !provDialog.busy
+                        anchors.centerIn: parent
+                        text: tr("prov_no_ap"); color: "#8fa3bf"; font.pixelSize: 11
+                        horizontalAlignment: Text.AlignHCenter; width: parent.width
+                    }
+                }
+                Button {
+                    text: tr("prov_join")
+                    enabled: provDialog.sel >= 0 && !provDialog.busy
+                    onClicked: backend.joinAp(provDialog.aps[provDialog.sel])
+                }
+            }
+
+            // ---- étape 1 : WiFi + pair ----
+            ColumnLayout {
+                visible: provDialog.step === 1
+                Layout.fillWidth: true
+                spacing: 8
+                opacity: provDialog.busy ? 0.45 : 1.0
+                Label {
+                    Layout.fillWidth: true
+                    text: tr("prov_conn_ap").replace("{ip}", provDialog.lampIp)
+                    wrapMode: Text.WordWrap; color: "#7ee2a8"; font.pixelSize: 12
+                }
+                Label { text: tr("prov_step_wifi"); color: "#c8cfdb"; font.pixelSize: 12 }
+                TextField { id: provSsid; Layout.fillWidth: true; placeholderText: tr("prov_ssid"); enabled: !provDialog.busy }
+                TextField { id: provPsk; Layout.fillWidth: true; placeholderText: tr("prov_psk"); echoMode: TextInput.Password; enabled: !provDialog.busy }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Button {
+                        text: tr("prov_pair")
+                        enabled: !provDialog.busy && provSsid.text.trim().length > 0
+                        onClicked: backend.runOnboard(provSsid.text.trim(), provPsk.text)
+                    }
+                    BusyIndicator { running: provDialog.busy; visible: provDialog.busy; implicitWidth: 24; implicitHeight: 24 }
+                    Label { visible: provDialog.busy; text: tr("prov_wait"); color: "#8fa3bf"; font.pixelSize: 12 }
+                    Item { Layout.fillWidth: true }
+                }
+            }
+
+            // ---- étape 2 : résultat ----
+            ColumnLayout {
+                visible: provDialog.step === 2
+                Layout.fillWidth: true
+                spacing: 8
+                Label {
+                    Layout.fillWidth: true
+                    text: provDialog.resultOk ? tr("prov_success") : tr("prov_done_fail")
+                    wrapMode: Text.WordWrap; font.pixelSize: 14; font.bold: true
+                    color: provDialog.resultOk ? "#7ee2a8" : "#e06060"
+                }
+                Button { text: tr("prov_close"); onClicked: provDialog.close() }
+            }
+
+            // log toujours visible en bas
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 90
+                clip: true
+                visible: provDialog.log.length > 0
+                Label {
+                    text: provDialog.log; wrapMode: Text.WordWrap
+                    color: "#8fa3bf"; font.pixelSize: 11
+                    width: provDialog.width - 24
+                }
+            }
+        }
+    }
+
+    // ---------- confirmation suppression de room ----------
+    Dialog {
+        id: roomDelDialog
+        modal: true
+        title: tr("del_room_title").replace("{n}", roomPane.room ? roomPane.room.name : "")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        width: 400
+        anchors.centerIn: parent
+        Label {
+            width: parent.width
+            wrapMode: Text.WordWrap
+            color: "#c8cfdb"
+            text: tr("del_room_msg").replace("{n}", roomPane.room ? roomPane.room.name : "")
+        }
+        onAccepted: if (roomPane.room) backend.deleteRoom(roomPane.room.name)
+    }
+
     // ---------- dialog création / édition de room ----------
     Dialog {
         id: roomDialog
         modal: true
         title: root.editingRoom === "" ? tr("new_room_title") : tr("edit_room_title").replace("{n}", root.editingRoom)
-        standardButtons: Dialog.Ok | Dialog.Cancel
         width: 380
         anchors.centerIn: parent
+        // boutons custom : on garde le dialog ouvert si le nom est vide
+        footer: RowLayout {
+            spacing: 8
+            Item { Layout.fillWidth: true }
+            Button {
+                text: tr("cancel")
+                onClicked: roomDialog.close()
+            }
+            Button {
+                text: tr("ok")
+                highlighted: true
+                onClicked: {
+                    const name = roomNameField.text.trim()
+                    if (name) {
+                        roomNameError.visible = false
+                        backend.updateRoom(root.editingRoom, name, root.dialogEmoji, root.dialogHosts)
+                        roomDialog.close()
+                    } else {
+                        roomNameError.visible = true   // garde-fou : pas de room sans nom
+                    }
+                }
+            }
+        }
 
         ColumnLayout {
             width: parent.width
@@ -647,6 +839,16 @@ ApplicationWindow {
                 id: roomNameField
                 Layout.fillWidth: true
                 placeholderText: tr("room_name_ph")
+                onTextChanged: roomNameError.visible = false
+            }
+            Label {
+                id: roomNameError
+                visible: false
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: "#e06060"
+                font.pixelSize: 12
+                text: tr("room_name_required")
             }
             Label { text: tr("emoji_label"); color: "#c8cfdb" }
             Flow {
@@ -694,12 +896,7 @@ ApplicationWindow {
             }
         }
 
-        onAccepted: {
-            const name = roomNameField.text.trim()
-            if (name)
-                backend.updateRoom(root.editingRoom, name, root.dialogEmoji, root.dialogHosts)
-        }
     }
 
-    Component.onCompleted: { root.refreshRooms(); root.refreshInfo() }
+    Component.onCompleted: { root.refreshRooms(); root.recountOnline() }
 }
