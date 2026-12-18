@@ -326,7 +326,7 @@ def default_subnets():
     return subs or ["192.168.1.0/24"]
 
 
-def scan_hosts(subnets, port=DEFAULT_PORT, timeout=0.4, workers=64):
+def scan_hosts(subnets, port=DEFAULT_PORT, timeout=1.0, workers=64):
     """Retourne les IP du (des) sous-réseau(x) qui ont le port Yeelight ouvert."""
     hosts = []
     for sub in subnets:
@@ -334,12 +334,14 @@ def scan_hosts(subnets, port=DEFAULT_PORT, timeout=0.4, workers=64):
         hosts.extend(str(h) for h in net.hosts())
 
     def check(ip):
-        try:
-            s = socket.create_connection((ip, port), timeout=timeout)
-            s.close()
-            return ip
-        except OSError:
-            return None
+        for _attempt in (1, 2):   # une lampe occupée peut rater le 1er handshake
+            try:
+                s = socket.create_connection((ip, port), timeout=timeout)
+                s.close()
+                return ip
+            except OSError:
+                continue
+        return None
 
     found = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
@@ -350,13 +352,18 @@ def scan_hosts(subnets, port=DEFAULT_PORT, timeout=0.4, workers=64):
 
 
 def discover(subnets="auto", port=DEFAULT_PORT, probe_timeout=2.5):
-    """Scanne le LAN et retourne une liste de Bulb (vraies Yeelight uniquement).
-    Les sondes get_prop sont parallélisées (sinon une lampe lente fait rater le scan)."""
+    """Scanne le LAN et retourne une liste de Bulb.
+    Règle "no exception" : tout hôte dont le port Yeelight (55443) est ouvert
+    est une Yeelight (port spécifique au contrôle LAN) -> on la garde MÊME si la
+    sonde get_prop ne répond pas (lampe lente/occupée) ; ses props seront remplies
+    par le refresh. Les sondes sont parallélisées (sinon une lampe lente fait
+    rater tout le scan)."""
     if subnets in (None, "auto"):
         subnets = default_subnets()
     hosts = scan_hosts(subnets, port=port)
 
     def probe(host):
+        fallback = None
         for _attempt in (1, 2):   # retry : une lampe peut être lente à répondre
             try:
                 b = Bulb(host, port=port, timeout=probe_timeout)
@@ -364,9 +371,17 @@ def discover(subnets="auto", port=DEFAULT_PORT, probe_timeout=2.5):
                 if res.get("model"):
                     b.props.update(res)
                     return b
-                b.close()
+                # port ouvert mais pas de model : on garde quand même la lampe
+                if fallback is None:
+                    fallback = (b, res)
+                else:
+                    b.close()
             except Exception:
                 pass
+        if fallback is not None:
+            b, res = fallback
+            b.props.update(res)
+            return b
         return None
 
     bulbs = []
