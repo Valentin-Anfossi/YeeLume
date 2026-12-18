@@ -345,6 +345,20 @@ class Backend(QObject):
             self._rooms_snapshot = rooms_sig
             self.roomsChanged.emit()
 
+    def _probe_support(self, b):
+        """Sonde proactive du support de set_delayoff : on envoie set_delayoff 0
+        (no-op, et seulement si aucun timer n'est actif) ; si le firmware répond
+        'method not supported', la feature est marquée cachée d'emblée."""
+        try:
+            if b.props.get("delayoff") not in (None, "") and _int_or(b.props.get("delayoff"), 0) == 0:
+                b.delayoff(0)
+        except BulbError as e:
+            if "not supported" in str(e).lower():
+                self._unsupported.add((b.host, "delayoff"))
+                row = self.model.find_row(b.host)
+                if row >= 0:
+                    self._notify_q.put(("refresh_row", row))
+
     def _attach_bulb(self, b):
         row = self.model.find_row(b.host)
         if row < 0:
@@ -353,7 +367,10 @@ class Backend(QObject):
         rec["bulb"] = b
         rec["name"] = b.name
         rec["snap"] = None
-        self._pool.submit(self._safe, lambda: b.get_props(PROPS_REFRESH))
+        def init():
+            b.get_props(PROPS_REFRESH)
+            self._probe_support(b)
+        self._pool.submit(self._safe, init)
         self.statusMessage.emit(self._tr("connected", name=b.name, host=b.host))
 
     def _apply_found(self, item):
@@ -501,7 +518,10 @@ class Backend(QObject):
         # la couleur/temp/luminosité restent celles choisies par l'user
         for rec in self.model._rows:
             if rec["bulb"] is not None:
-                self._pool.submit(self._safe, lambda b=rec["bulb"]: b.get_props(["power", "flowing", "delayoff"]))
+                def work(b=rec["bulb"]):
+                    b.get_props(["power", "flowing", "delayoff"])
+                    self._probe_support(b)
+                self._pool.submit(self._safe, work)
 
     @Slot()
     def discover(self):
