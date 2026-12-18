@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-yeelight.py — client pour lampes Yeelight + découverte réseau local.
+yeelume.py — client pour lampes Yeelight + découverte réseau local.
 
 Protocole "Yeelight WiFi LED" :
   - socket TCP persistant, port 55443
@@ -19,8 +19,18 @@ import socket
 import threading
 
 DEFAULT_PORT = 55443
-CONFIG_DIR = os.path.expanduser("~/.config/yeelight-kde")
+CONFIG_DIR = os.path.expanduser("~/.config/yeelume")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
+LEGACY_CONFIG_DIR = os.path.expanduser("~/.config/yeelight-kde")
+
+
+def _migrate_legacy_config():
+    """Ancienne config en ~/.config/yeelight-kde : on la renomme une fois."""
+    if not os.path.exists(CONFIG_DIR) and os.path.exists(LEGACY_CONFIG_DIR):
+        try:
+            os.rename(LEGACY_CONFIG_DIR, CONFIG_DIR)
+        except OSError:
+            pass
 
 PROPS_ALL = ["power", "bright", "color_mode", "ct", "rgb", "hue", "sat", "name", "model", "fw_ver"]
 PROPS_STATE = ["power", "bright", "color_mode", "ct", "rgb", "hue", "sat", "name"]
@@ -311,6 +321,7 @@ def discover(subnets="auto", port=DEFAULT_PORT, probe_timeout=2.5):
 # ---------- config ----------
 
 def load_config():
+    _migrate_legacy_config()
     try:
         with open(CONFIG_PATH, encoding="utf-8") as f:
             cfg = json.load(f)

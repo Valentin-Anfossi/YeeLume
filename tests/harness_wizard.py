@@ -3,8 +3,8 @@ Chemin succès + chemin échec (reconnexion auto + re-scan dans les deux cas).""
 import os, sys, time, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE)); sys.path.insert(0, HERE)
-import yeelight
-yeelight.CONFIG_PATH = os.path.join(HERE, "yl-mock-config.json")
+import yeelume
+yeelume.CONFIG_PATH = os.path.join(HERE, "yl-mock-config.json")
 import provision, mock_miio, miio
 provision.TOKEN_DIR = os.path.join(tempfile.mkdtemp(), "tokens")
 calls = []
@@ -15,7 +15,7 @@ miio.guess_setup_ip = lambda: "127.0.0.1"
 
 from PySide6.QtWidgets import QApplication
 app = QApplication([])
-import yeelight_qml
+import yeelume_qml
 b = yeelight_qml.Backend()
 discovered = []
 b.discover = lambda: discovered.append(1)

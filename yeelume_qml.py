@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-yeelight_qml.py — YeeLume, application QML (PySide6) pour contrôler les lampes Yeelight.
+yeelume_qml.py — YeeLume, application QML (PySide6) pour contrôler les lampes Yeelight.
 
-Lancement :  python3 yeelight_qml.py        (--smoke-test pour test headless)
+Lancement :  python3 yeelume_qml.py        (--smoke-test pour test headless)
 UI        :  qml/main.qml + qml/ColorWheel.qml
-Lib       :  yeelight.py (protocole + découverte)
+Lib       :  yeelume.py (protocole + découverte)
 
 Architecture anti-freeze :
   - AUCUNE I/O réseau sur le thread principal (connexions en pool de threads)
@@ -33,10 +33,10 @@ from PySide6.QtGui import QGuiApplication, QColor, QPalette, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
-from yeelight import Bulb, BulbError, discover, load_config, save_config
+from yeelume import Bulb, BulbError, discover, load_config, save_config
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-ICON_PNG = os.path.expanduser("~/.local/share/icons/yeelight-kde.png")
+ICON_PNG = os.path.expanduser("~/.local/share/icons/yeelume.png")
 FLOW_DISCO = "800, 2, 5700, 100, 800, 2, 16711680, 100, 800, 2, 65280, 100, 800, 2, 255, 100"
 CONNECT_TIMEOUT = 2.5
 PROPS_REFRESH = ["power", "bright", "color_mode", "ct", "rgb", "hue", "sat", "name", "model", "fw_ver", "flowing", "flow_params", "delayoff"]
@@ -57,6 +57,7 @@ TRANSLATIONS = {
         "del_room_msg": "La room « {n} » sera supprimée (les lampes elles-mêmes ne sont pas touchées).",
         "room_name_required": "Hé ! Il faut un nom pour créer ou modifier une room 🙂",
         "ok": "OK", "cancel": "Annuler",
+        "about": "À propos", "made_by": "par Valentin Anfossi",
         "mode_ct": "Mode température (CT)", "mode_rgb": "Mode couleur (RGB/HSV)",
         "flow_btn": "🌈 Flow", "auto_off": "Extinction auto", "minutes": "min",
         "delayoff_set": "{name} → extinction auto dans {m} min",
@@ -116,6 +117,7 @@ TRANSLATIONS = {
         "del_room_msg": "Room « {n} » will be deleted (the lamps themselves are not touched).",
         "room_name_required": "Hey! A name is required to create or edit a room 🙂",
         "ok": "OK", "cancel": "Cancel",
+        "about": "About", "made_by": "by Valentin Anfossi",
         "mode_ct": "Color temperature mode (CT)", "mode_rgb": "Color mode (RGB/HSV)",
         "flow_btn": "🌈 Flow", "auto_off": "Auto-off", "minutes": "min",
         "delayoff_set": "{name} → auto-off in {m} min",
@@ -938,7 +940,7 @@ class Backend(QObject):
 def wheel_png_path():
     """Pré-rendu de la roue HSV en PNG (une seule fois, mis en cache) — évite tout
     repaint Canvas coûteux dans le thread principal."""
-    cache_dir = os.path.expanduser("~/.cache/yeelight-kde")
+    cache_dir = os.path.expanduser("~/.cache/yeelume")
     os.makedirs(cache_dir, exist_ok=True)
     path = os.path.join(cache_dir, "wheel.png")
     if os.path.exists(path):
@@ -998,6 +1000,7 @@ def main():
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty("backend", backend)
     engine.rootContext().setContextProperty("wheelImage", "file://" + wheel_png_path())
+    engine.rootContext().setContextProperty("appIcon", "file://" + os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "icon.png"))
     qml_file = os.path.join(APP_DIR, "qml", "main.qml")
     engine.load(QUrl.fromLocalFile(qml_file))
     if not engine.rootObjects():

@@ -3,18 +3,18 @@
 yeelight — CLI pour contrôler les lampes Yeelight du réseau local.
 
 Exemples :
-  yeelight discover                 # scanner le LAN et enregistrer les lampes trouvées
-  yeelight list                     # état de toutes les lampes
-  yeelight on                       # tout allumer
-  yeelight off all                  # tout éteindre
-  yeelight toggle 192.168.1.40      # inverser une lampe précise (ip ou nom)
-  yeelight bright 60                # luminosité 60 %
-  yeelight rgb FF8800               # couleur orange
-  yeelight hsv 240 100              # bleu (teinte 240, saturation 100)
-  yeelight ct 3000                  # blanc chaud 3000 K
-  yeelight flow "1000, 2, 5700, 100, 1000, 2, 16711680, 100"   # effet flow
-  yeelight flow-stop                # stoppe l'effet flow
-  yeelight watch                    # affiche les changements d'état en direct
+  yeelume discover                 # scanner le LAN et enregistrer les lampes trouvées
+  yeelume list                     # état de toutes les lampes
+  yeelume on                       # tout allumer
+  yeelume off all                  # tout éteindre
+  yeelume toggle 192.168.1.40      # inverser une lampe précise (ip ou nom)
+  yeelume bright 60                # luminosité 60 %
+  yeelume rgb FF8800               # couleur orange
+  yeelume hsv 240 100              # bleu (teinte 240, saturation 100)
+  yeelume ct 3000                  # blanc chaud 3000 K
+  yeelume flow "1000, 2, 5700, 100, 1000, 2, 16711680, 100"   # effet flow
+  yeelume flow-stop                # stoppe l'effet flow
+  yeelume watch                    # affiche les changements d'état en direct
 """
 import argparse
 import json
@@ -23,7 +23,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from yeelight import (Bulb, BulbError, discover, load_config, save_config,
+from yeelume import (Bulb, BulbError, discover, load_config, save_config,
                       PROPS_STATE, default_subnets)
 
 
@@ -102,7 +102,7 @@ def cmd_discover(args):
             merged.append(spec)
     cfg["bulbs"] = merged
     save_config(cfg)
-    print(f"{len(merged)} lampe(s) au total dans {os.path.expanduser('~/.config/yeelight-kde/config.json')}")
+    print(f"{len(merged)} lampe(s) au total dans {os.path.expanduser('~/.config/yeelume/config.json')}")
     return 0
 
 
@@ -207,7 +207,7 @@ def cmd_onboard(args):
     if args.join and (args.reconnect or prev_conn):
         provision.reconnect(args.reconnect or prev_conn)
         print(f"reconnecté à « {args.reconnect or prev_conn} » — la lampe rejoint « {args.ssid} »")
-    print("ensuite:  yeelight discover   (la lampe apparaîtra sur ton réseau)")
+    print("ensuite:  yeelume discover   (la lampe apparaîtra sur ton réseau)")
     return 0
 
 
@@ -297,7 +297,7 @@ def main():
     p = sub.add_parser("lanctl", help="activer/désactiver le contrôle local (LAN control) d'une lampe déjà provisionnée")
     p.add_argument("ip")
     p.add_argument("state", choices=["on", "off"])
-    p.add_argument("--token-file", help="fichier token (défaut: lu depuis ~/.config/yeelight-kde/tokens/)")
+    p.add_argument("--token-file", help="fichier token (défaut: lu depuis ~/.config/yeelume/tokens/)")
     p.add_argument("--device-id", help="device id hex (pour retrouver le token)")
     p.set_defaults(func=cmd_lanctl)
 

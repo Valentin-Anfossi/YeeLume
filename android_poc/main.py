@@ -2,7 +2,7 @@
 
 Test desktop :  python3 main.py
 Build APK   :  buildozer android debug   (voir README.md)
-Logique dans controller.py (pur Python, réutilise yeelight.py tel quel).
+Logique dans controller.py (pur Python, réutilise yeelume.py tel quel).
 """
 import os
 import sys

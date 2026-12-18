@@ -11,7 +11,7 @@ source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json
 version = 0.1
 requirements = python3,kivy
-# la lib yeelight.py + miio.py + miio_aes.py + controller.py sont embarquées via source.dir
+# la lib yeelume.py + miio.py + miio_aes.py + controller.py sont embarquées via source.dir
 orientation = portrait
 fullscreen = 0
 

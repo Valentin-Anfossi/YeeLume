@@ -2,13 +2,13 @@ import os
 import sys, os, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import mock_yeelight
-mock_yeelight.serve_all()
+import mock_yeelume
+mock_yeelume.serve_all()
 time.sleep(0.3)
-import yeelight
-yeelight.CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "yl-mock-config.json")
+import yeelume
+yeelume.CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "yl-mock-config.json")
 from PySide6.QtCore import QCoreApplication, QTimer
-import yeelight_qml as yq
+import yeelume_qml as yq
 
 app = QCoreApplication([])
 t0 = time.time()
@@ -17,8 +17,8 @@ backend.statusMessage.connect(lambda m: print(f"[{time.time()-t0:5.1f}s] STATUS:
 HEX_ROLE = [k for k, v in yq.ROLE_KEYS.items() if v == b"hex"][0]
 
 def dump():
-    s1 = mock_yeelight.servers["127.0.0.1"]
-    s3 = mock_yeelight.servers["127.0.0.3"]
+    s1 = mock_yeelume.servers["127.0.0.1"]
+    s3 = mock_yeelume.servers["127.0.0.3"]
     info0 = backend.bulbInfo(0)
     info2 = backend.bulbInfo(2)
     idx0 = backend.model.index(0, 0)

@@ -20,20 +20,20 @@ cfg["bulbs"] = [{"ip": "127.0.0.9", "name": "Bureau"}] + cfg["bulbs"][1:]
 cfg["rooms"][0]["bulbs"] = ["127.0.0.9" if h == "127.0.0.1" else h for h in cfg["rooms"][0]["bulbs"]]
 json.dump(cfg, open(tmpcfg, "w"))
 
-import yeelight
-yeelight.CONFIG_PATH = tmpcfg
-import mock_yeelight
-mock_yeelight.serve_all()
+import yeelume
+yeelume.CONFIG_PATH = tmpcfg
+import mock_yeelume
+mock_yeelume.serve_all()
 time.sleep(0.3)
 
 # donne le nom d'appareil "Bureau" à la lampe mock 127.0.0.1
-b0 = yeelight.Bulb("127.0.0.1", timeout=3)
+b0 = yeelume.Bulb("127.0.0.1", timeout=3)
 b0.set_name("Bureau")
 b0.close()
 
 from PySide6.QtWidgets import QApplication
 app = QApplication([])
-import yeelight_qml
+import yeelume_qml
 b = yeelight_qml.Backend()
 status = []
 b.statusMessage.connect(lambda m: status.append(m))

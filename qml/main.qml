@@ -50,7 +50,7 @@ ApplicationWindow {
 
     // mode settings
     property bool settingsMode: false
-    property var settingsCategories: ["general"]
+    property var settingsCategories: ["general", "about"]
     property int settingsCatIndex: 0
 
     function updateRoomWheel() {
@@ -719,9 +719,11 @@ ApplicationWindow {
                 Label { text: tr("settings"); font.pixelSize: 24; font.bold: true; color: "#f5f5f5" }
                 Label { text: tr(root.settingsCategories[root.settingsCatIndex] || "general"); font.pixelSize: 16; color: "#c8cfdb" }
 
+                // ---- catégorie Général ----
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 12
+                    visible: root.settingsCatIndex === 0
                     Label { text: tr("language"); color: "#c8cfdb" }
                     ComboBox {
                         id: langCombo
@@ -730,6 +732,27 @@ ApplicationWindow {
                         onActivated: backend.setLanguage(currentIndex === 0 ? "fr" : "en")
                     }
                     Item { Layout.fillWidth: true }
+                }
+
+                // ---- catégorie À propos ----
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    visible: root.settingsCatIndex === 1
+                    Image {
+                        source: appIcon
+                        Layout.preferredWidth: 64
+                        Layout.preferredHeight: 64
+                        fillMode: Image.PreserveAspectFit
+                    }
+                    Label { text: "YeeLume"; font.pixelSize: 22; font.bold: true; color: "#f5f5f5" }
+                    Label { text: tr("made_by"); color: "#c8cfdb"; font.pixelSize: 14 }
+                    Label {
+                        text: '<a href="https://github.com/Valentin-Anfossi/YeeLume" style="color:#7aa2f7; text-decoration:none">github.com/Valentin-Anfossi/YeeLume</a>'
+                        onLinkActivated: (link) => Qt.openUrlExternally(link)
+                        font.pixelSize: 13
+                    }
+                    Item { Layout.fillHeight: true }
                 }
 
                 Item { Layout.fillHeight: true }

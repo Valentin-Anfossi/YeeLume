@@ -1,6 +1,6 @@
 """Cœur logique du POC Android — pur Python, aucune dépendance UI/Kivy.
 
-Réutilise la lib YeeLume telle quelle (yeelight.py) : discovery, état, on/off.
+Réutilise la lib YeeLume telle quelle (yeelume.py) : discovery, état, on/off.
 La UI (main.py Kivy) s'abonne via on_change() et appelle ces méthodes.
 Testable headless : voir tests/harness_android_poc.py.
 """
@@ -10,8 +10,8 @@ import threading
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import yeelight
-from yeelight import Bulb, discover, load_config, save_config
+import yeelume
+from yeelume import Bulb, discover, load_config, save_config
 
 
 class BulbController:
@@ -52,7 +52,7 @@ class BulbController:
         if rec and rec["bulb"] is not None:
             def work():
                 try:
-                    rec["bulb"].get_props(yeelight.PROPS_STATE)
+                    rec["bulb"].get_props(yeelume.PROPS_STATE)
                     with self._lock:
                         rec["props"] = dict(rec["bulb"].props)
                 except Exception:

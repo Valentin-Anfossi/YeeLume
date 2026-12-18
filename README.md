@@ -34,9 +34,9 @@ cd YeeLume && ./install.sh    # deps (pacman/apt/dnf/zypper/pip) + menu entry + 
 ## Run
 
 ```bash
-python3 yeelight_qml.py        # GUI app (or launch "YeeLume" from the menu / the AppImage)
-./yeelight discover            # CLI: scan network
-./yeelight on 192.168.1.40    # CLI: power / bright 80 / rgb 255 128 0 / ct 4000 / flow ...
+python3 yeelume_qml.py        # GUI app (or launch "YeeLume" from the menu / the AppImage)
+./yeelume discover            # CLI: scan network
+./yeelume on 192.168.1.40    # CLI: power / bright 80 / rgb 255 128 0 / ct 4000 / flow ...
 ```
 
 ## Yeelight setup (required, once per lamp)
@@ -62,16 +62,16 @@ In the GUI: **＋ Add a lamp** button (bulbs tab) opens a wizard that does all o
 Or from the CLI:
 
 ```bash
-yeelight aps                                  # list setup-mode APs
-yeelight join-ap yeelink-light-colorX_miap1234   # connect this PC to the lamp's AP (nmcli)
-yeelight onboard "MyWifi" --psk "***" --reconnect "MyWifi"
-#   → reads the lamp token, saves it 0600 in ~/.config/yeelight-kde/tokens/,
+yeelume aps                                  # list setup-mode APs
+yeelume join-ap yeelink-light-colorX_miap1234   # connect this PC to the lamp's AP (nmcli)
+yeelume onboard "MyWifi" --psk "***" --reconnect "MyWifi"
+#   → reads the lamp token, saves it 0600 in ~/.config/yeelume/tokens/,
 #     sends set_ps cfg_lan_ctrl=1 (LAN Control ON) + miIO.config_router (your WiFi)
-yeelight discover                             # the lamp now shows up on your network
-yeelight lanctl 192.168.1.50 on --device-id <hex>   # toggle LAN control later
+yeelume discover                             # the lamp now shows up on your network
+yeelume lanctl 192.168.1.50 on --device-id <hex>   # toggle LAN control later
 ```
 
-Config: `~/.config/yeelight-kde/config.json` (lamps, rooms, language). Tests with mock servers: `cd tests && python3 harness_rooms.py && python3 harness_provision.py`.
+Config: `~/.config/yeelume/config.json` (lamps, rooms, language). Tests with mock servers: `cd tests && python3 harness_rooms.py && python3 harness_provision.py`.
 
 ## Credits
 

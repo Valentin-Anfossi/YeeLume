@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-yeelight_tray.py — icône dans la barre des tâches KDE (PyQt6) pour contrôler
+yeelume_tray.py — icône dans la barre des tâches KDE (PyQt6) pour contrôler
 les lampes Yeelight du réseau local.
 
   - clic gauche sur l'icône : panneau de contrôle (on/off, luminosité, couleur, température)
   - clic droit : menu (ouvrir, rechercher, tout allumer/éteindre, quitter)
   - l'icône prend la couleur actuelle de la lampe
-  - scan auto au démarrage + rescan périodique, config dans ~/.config/yeelight-kde/config.json
+  - scan auto au démarrage + rescan périodique, config dans ~/.config/yeelume/config.json
 
-Lancement :  python3 yeelight_tray.py        (--smoke-test pour un test sans écran)
+Lancement :  python3 yeelume_tray.py        (--smoke-test pour un test sans écran)
 """
 import json
 import os
@@ -28,10 +28,10 @@ from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtGui import (QIcon, QPixmap, QColor, QPainter, QAction, QCursor,
                          QRadialGradient)
 
-from yeelight import Bulb, BulbError, discover, load_config, save_config, PROPS_STATE
+from yeelume import Bulb, BulbError, discover, load_config, save_config, PROPS_STATE
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-ICON_PNG = os.path.expanduser("~/.local/share/icons/yeelight-kde.png")
+ICON_PNG = os.path.expanduser("~/.local/share/icons/yeelume.png")
 
 
 def hex_of(v):
@@ -382,8 +382,8 @@ class TrayApp(QObject):
         self.qtapp.quit()
 
 
-LOCK_PATH = "/tmp/yeelight-tray.lock"
-IPC_NAME = f"yeelight-tray-{os.getuid()}"
+LOCK_PATH = "/tmp/yeelume-tray.lock"
+IPC_NAME = f"yeelume-tray-{os.getuid()}"
 
 
 def lock_holder():
@@ -456,7 +456,7 @@ def start_ipc_server(tray):
 def main():
     smoke = "--smoke-test" in sys.argv
     app = QApplication(sys.argv)
-    app.setApplicationName("yeelight-tray")
+    app.setApplicationName("yeelume-tray")
     app.setQuitOnLastWindowClosed(False)
 
     # SIGTERM/SIGINT → quit() propre (libère le lock, ferme les sockets des lampes)

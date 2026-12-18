@@ -58,7 +58,7 @@ install_files() {
     cp "$SRC_DIR/assets/icon.png" "$ICONS_DIR/hicolor/128x128/apps/yeelume.png"
 
     # CLI symlink
-    ln -sfn "$SRC_DIR/yeelight" "$BIN_DIR/yeelight"
+    ln -sfn "$SRC_DIR/yeelume" "$BIN_DIR/yeelume"
 
     # desktop entry (XDG) — shows up in the app menu of any Linux DE
     cat > "$APPS_DIR/$DESKTOP_ID.desktop" <<EOF
@@ -66,12 +66,12 @@ install_files() {
 Type=Application
 Name=$APP_NAME
 Comment=Control your Yeelight lamps
-Exec=/usr/bin/env python3 $SRC_DIR/yeelight_qml.py
+Exec=/usr/bin/env python3 $SRC_DIR/yeelume_qml.py
 Icon=yeelume
 Terminal=false
 Categories=Utility;Qt;
 EOF
-    chmod +x "$SRC_DIR/yeelight_qml.py" "$SRC_DIR/yeelight"
+    chmod +x "$SRC_DIR/yeelume_qml.py" "$SRC_DIR/yeelume"
 
     # optional autostart at login
     if [[ "${1:-}" == "--autostart" ]]; then
@@ -83,15 +83,15 @@ EOF
     command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -f -t "$ICONS_DIR" 2>/dev/null || true
 
     log "Done. '$APP_NAME' should appear in your application menu."
-    log "Run it now:  python3 $SRC_DIR/yeelight_qml.py   (or CLI: yeelight discover)"
+    log "Run it now:  python3 $SRC_DIR/yeelume_qml.py   (or CLI: yeelume discover)"
 }
 
 uninstall_files() {
     log "Uninstalling $APP_NAME"
     rm -f "$APPS_DIR/$DESKTOP_ID.desktop" "$AUTOSTART_DIR/$DESKTOP_ID.desktop" \
-          "$BIN_DIR/yeelight" "$ICONS_DIR/hicolor/128x128/apps/yeelume.png"
+          "$BIN_DIR/yeelume" "$ICONS_DIR/hicolor/128x128/apps/yeelume.png"
     command -v update-desktop-database >/dev/null && update-desktop-database "$APPS_DIR" 2>/dev/null || true
-    log "Removed desktop entry, icon and CLI symlink. Config kept in ~/.config/yeelight-kde/"
+    log "Removed desktop entry, icon and CLI symlink. Config kept in ~/.config/yeelume/"
 }
 
 case "${1:-}" in

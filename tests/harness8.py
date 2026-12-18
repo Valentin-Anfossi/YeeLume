@@ -7,12 +7,12 @@ import sys, os, time, faulthandler, threading
 faulthandler.enable()
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import mock_yeelight
-threading.Thread(target=mock_yeelight.serve, daemon=True).start()
+import mock_yeelume
+threading.Thread(target=mock_yeelume.serve, daemon=True).start()
 time.sleep(0.3)
 
-import yeelight
-yeelight.CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "yl-mock-config.json")
+import yeelume
+yeelume.CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "yl-mock-config.json")
 
 NO_QML = os.environ.get("NO_QML") == "1"
 NO_PROPS = os.environ.get("NO_PROPS") == "1"
@@ -20,7 +20,7 @@ NO_EMIT = os.environ.get("NO_EMIT") == "1"
 
 from PySide6.QtCore import QCoreApplication, QTimer, QUrl
 from PySide6.QtGui import QGuiApplication
-import yeelight_qml as yq
+import yeelume_qml as yq
 
 app = QGuiApplication([]) if not NO_QML else QCoreApplication([])
 if not NO_QML:

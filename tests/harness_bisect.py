@@ -4,19 +4,19 @@ import sys, os, time, faulthandler, threading, json
 faulthandler.enable()
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import mock_yeelight
-mock_yeelight.serve_all()
+import mock_yeelume
+mock_yeelume.serve_all()
 time.sleep(0.3)
 
-import yeelight
+import yeelume
 HERE = os.path.dirname(os.path.abspath(__file__))
-yeelight.CONFIG_PATH = os.path.join(HERE, "yl-mock-config.json")
+yeelume.CONFIG_PATH = os.path.join(HERE, "yl-mock-config.json")
 
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
-import yeelight_qml as yq
+import yeelume_qml as yq
 
 app = QGuiApplication([]); app.setPalette(yq.dark_palette())
 t0 = time.time()
@@ -46,7 +46,7 @@ threading.Thread(target=wd, daemon=True).start()
 def dump():
     print(f"[{time.time()-t0:5.1f}s] bulbs:", [backend.bulbInfo(i) for i in range(backend.model.rowCount())], flush=True)
     print(f"[{time.time()-t0:5.1f}s] rooms:", backend.rooms(), flush=True)
-    print(f"[{time.time()-t0:5.1f}s] config:", json.load(open(yeelight.CONFIG_PATH)), flush=True)
+    print(f"[{time.time()-t0:5.1f}s] config:", json.load(open(yeelume.CONFIG_PATH)), flush=True)
 
 # scénario : rename, create room, actions room, edit room, delete room
 QTimer.singleShot(2000, lambda: (print(f"[{time.time()-t0:5.1f}s] renameBulb(0,'Bureau')", flush=True), backend.renameBulb(0, "Bureau")))

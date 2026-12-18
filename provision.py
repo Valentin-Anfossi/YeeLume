@@ -16,7 +16,7 @@ import time
 
 import miio
 
-CONFIG_DIR = os.path.expanduser("~/.config/yeelight-kde")
+CONFIG_DIR = os.path.expanduser("~/.config/yeelume")
 TOKEN_DIR = os.path.join(CONFIG_DIR, "tokens")
 
 
@@ -29,7 +29,7 @@ def _save_private(path, data):
 
 
 def token_path(device_id: str) -> str:
-    return os.path.join(TOKEN_DIR, f"yeelight-{device_id}.json")
+    return os.path.join(TOKEN_DIR, f"yeelume-{device_id}.json")
 
 
 def save_token(device_id, token: bytes, extra: dict | None = None):

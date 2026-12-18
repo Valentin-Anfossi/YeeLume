@@ -1,7 +1,7 @@
 # 📱 YeeLume Android POC (Kivy)
 
 Preuve de concept mobile : la logique (`controller.py`, pur Python) réutilise
-**100 % de la lib YeeLume** (`yeelight.py` — protocole 55443). L'UI est en Kivy.
+**100 % de la lib YeeLume** (`yeelume.py` — protocole 55443). L'UI est en Kivy.
 
 ## Test rapide en desktop
 

@@ -3,13 +3,13 @@ import sys, os, time, faulthandler, threading
 faulthandler.enable()
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import mock_yeelight
-mock_yeelight.serve_all()
+import mock_yeelume
+mock_yeelume.serve_all()
 time.sleep(0.3)
-import yeelight
-yeelight.CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "yl-mock-config.json")
+import yeelume
+yeelume.CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "yl-mock-config.json")
 from PySide6.QtCore import QCoreApplication, QTimer
-import yeelight_qml as yq
+import yeelume_qml as yq
 
 app = QCoreApplication([])
 t0 = time.time()

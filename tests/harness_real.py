@@ -6,11 +6,11 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
-import yeelight_qml as yq
+import yeelume_qml as yq
 
 app = QGuiApplication([]); app.setPalette(yq.dark_palette())
 t0 = time.time()
-backend = yq.Backend()   # vraie config (~/.config/yeelight-kde/config.json)
+backend = yq.Backend()   # vraie config (~/.config/yeelume/config.json)
 QQuickStyle.setStyle("Fusion")
 engine = QQmlApplicationEngine()
 engine.rootContext().setContextProperty("backend", backend)

@@ -38,7 +38,7 @@ rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/yeelume" "$APPDIR/usr/lib/python"
 
 # app code
-cp "$ROOT/yeelight.py" "$ROOT/yeelight_qml.py" "$APPDIR/usr/share/yeelume/"
+cp "$ROOT/yeelume.py" "$ROOT/yeelume_qml.py" "$APPDIR/usr/share/yeelume/"
 cp -r "$ROOT/qml" "$ROOT/assets" "$APPDIR/usr/share/yeelume/"
 
 # python deps — keep only the modules the app uses (the rest have missing system libs)
@@ -70,7 +70,7 @@ done
 # launcher
 cat > "$APPDIR/usr/bin/yeelume" <<EOF
 #!/bin/sh
-exec python3 "$APPDIR/usr/share/yeelume/yeelight_qml.py" "\$@"
+exec python3 "$APPDIR/usr/share/yeelume/yeelume_qml.py" "\$@"
 EOF
 chmod +x "$APPDIR/usr/bin/yeelume"
 
@@ -82,7 +82,7 @@ export PYTHONPATH="$HERE/usr/lib/python${PYTHONPATH:+:$PYTHONPATH}"
 export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export QT_PLUGIN_PATH="$HERE/usr/lib/qt6/plugins"
 export QML2_IMPORT_PATH="$HERE/usr/lib/qt6/qml"
-exec python3 "$HERE/usr/share/yeelume/yeelight_qml.py" "$@"
+exec python3 "$HERE/usr/share/yeelume/yeelume_qml.py" "$@"
 EOF
 chmod +x "$APPDIR/AppRun"
 
