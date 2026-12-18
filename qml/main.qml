@@ -322,15 +322,8 @@ ApplicationWindow {
                                 color: "#eeeeee"
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
-                            }
-                            RowLayout {
-                                spacing: 4
-                                Button {
-                                    text: tr("edit")
-                                    flat: true
-                                    implicitHeight: 24
-                                    onClicked: root.openRoomDialog(name, emoji, bulbs)
-                                }
+                                verticalAlignment: Text.AlignVCenter
+                                Layout.fillHeight: true
                             }
                         }
                     }
@@ -814,9 +807,31 @@ ApplicationWindow {
         id: roomDialog
         modal: true
         title: root.editingRoom === "" ? tr("new_room_title") : tr("edit_room_title").replace("{n}", root.editingRoom)
-        standardButtons: Dialog.Ok | Dialog.Cancel
         width: 380
         anchors.centerIn: parent
+        // boutons custom : on garde le dialog ouvert si le nom est vide
+        footer: RowLayout {
+            spacing: 8
+            Item { Layout.fillWidth: true }
+            Button {
+                text: tr("cancel")
+                onClicked: roomDialog.close()
+            }
+            Button {
+                text: tr("ok")
+                highlighted: true
+                onClicked: {
+                    const name = roomNameField.text.trim()
+                    if (name) {
+                        roomNameError.visible = false
+                        backend.updateRoom(root.editingRoom, name, root.dialogEmoji, root.dialogHosts)
+                        roomDialog.close()
+                    } else {
+                        roomNameError.visible = true   // garde-fou : pas de room sans nom
+                    }
+                }
+            }
+        }
 
         ColumnLayout {
             width: parent.width
@@ -825,6 +840,16 @@ ApplicationWindow {
                 id: roomNameField
                 Layout.fillWidth: true
                 placeholderText: tr("room_name_ph")
+                onTextChanged: roomNameError.visible = false
+            }
+            Label {
+                id: roomNameError
+                visible: false
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: "#e06060"
+                font.pixelSize: 12
+                text: tr("room_name_required")
             }
             Label { text: tr("emoji_label"); color: "#c8cfdb" }
             Flow {
@@ -872,11 +897,6 @@ ApplicationWindow {
             }
         }
 
-        onAccepted: {
-            const name = roomNameField.text.trim()
-            if (name)
-                backend.updateRoom(root.editingRoom, name, root.dialogEmoji, root.dialogHosts)
-        }
     }
 
     Component.onCompleted: { root.refreshRooms(); root.recountOnline() }
