@@ -407,6 +407,14 @@ ApplicationWindow {
                         color: root.info.power ? root.info.hex : "#4a4f5a"
                     }
                     Label { text: root.info.power ? tr("on") : tr("off"); color: root.info.power ? "#7ee2a8" : "#8fa3bf"; font.bold: true }
+                    // badge de mode : 1 = température (CT), 2 = RGB, 3 = HSV
+                    Label {
+                        text: root.info.colorMode === 1 ? "🌡 " + root.info.ct + " K" : "🎨"
+                        color: "#8fa3bf"; font.pixelSize: 12
+                        ToolTip.text: root.info.colorMode === 1 ? tr("mode_ct") : tr("mode_rgb")
+                        ToolTip.visible: modeHover.containsMouse
+                        MouseArea { id: modeHover; anchors.fill: parent; hoverEnabled: true }
+                    }
                     Switch {
                         id: powerSwitch
                         onToggled: if (!root._syncing) backend.setPower(root.current, checked)
