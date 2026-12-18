@@ -331,12 +331,6 @@ ApplicationWindow {
                                     implicitHeight: 24
                                     onClicked: root.openRoomDialog(name, emoji, bulbs)
                                 }
-                                Button {
-                                    text: tr("delete")
-                                    flat: true
-                                    implicitHeight: 24
-                                    onClicked: backend.deleteRoom(name)
-                                }
                             }
                         }
                     }
@@ -521,8 +515,16 @@ ApplicationWindow {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
-                    Button { text: tr("all_on"); onClicked: backend.roomSetPower(roomPane.room.name, true) }
-                    Button { text: tr("all_off"); onClicked: backend.roomSetPower(roomPane.room.name, false) }
+                    Button { text: tr("room_on"); onClicked: backend.roomSetPower(roomPane.room.name, true) }
+                    Button { text: tr("room_off"); onClicked: backend.roomSetPower(roomPane.room.name, false) }
+                    Button {
+                        text: "🗑"
+                        flat: true
+                        implicitHeight: 28
+                        ToolTip.text: tr("del_room_tip")
+                        ToolTip.visible: hovered
+                        onClicked: roomDelDialog.open()
+                    }
                 }
 
                 RowLayout {
@@ -788,6 +790,23 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    // ---------- confirmation suppression de room ----------
+    Dialog {
+        id: roomDelDialog
+        modal: true
+        title: tr("del_room_title").replace("{n}", roomPane.room ? roomPane.room.name : "")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        width: 400
+        anchors.centerIn: parent
+        Label {
+            width: parent.width
+            wrapMode: Text.WordWrap
+            color: "#c8cfdb"
+            text: tr("del_room_msg").replace("{n}", roomPane.room ? roomPane.room.name : "")
+        }
+        onAccepted: if (roomPane.room) backend.deleteRoom(roomPane.room.name)
     }
 
     // ---------- dialog création / édition de room ----------
