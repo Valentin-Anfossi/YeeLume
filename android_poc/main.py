@@ -30,6 +30,7 @@ from kivy.uix.screenmanager import Screen, ScreenManager
 from kivy.uix.slider import Slider
 from kivy.uix.spinner import Spinner
 from kivy.uix.switch import Switch
+from kivy.uix.widget import Widget
 from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
 
@@ -376,9 +377,13 @@ class MainScreen(Screen):
             for i, r in enumerate(rooms):
                 self.list_box.add_widget(RoomCard(app, r, index=i))
             # bouton "+" carré en bas de la liste des rooms
-            plus = Factory.YButton(text="＋", size_hint_y=None, height=dp(56))
+            plus = Factory.YButton(text="＋", size_hint=(None, None), size=(dp(56), dp(56)))
             plus.bind(on_release=lambda *a: app.go("add"))
-            self.list_box.add_widget(plus)
+            row = BoxLayout(size_hint_y=None, height=dp(72), padding=(dp(8), dp(8)))
+            row.add_widget(Widget())
+            row.add_widget(plus)
+            row.add_widget(Widget())
+            self.list_box.add_widget(row)
             self.status.text = f"{len(rooms)} {tr(app.lang, 'rooms')}"
         else:
             cards = [c for c in app.ctrl.list_cards() if c["online"]]
