@@ -2,15 +2,15 @@
   "bulbs": [
     {
       "ip": "127.0.0.1",
-      "name": "Bureau"
+      "name": "127.0.0.1"
     },
     {
       "ip": "127.0.0.2",
-      "name": "Chambre"
+      "name": "127.0.0.2"
     },
     {
       "ip": "127.0.0.3",
-      "name": "Guirlande"
+      "name": "127.0.0.3"
     }
   ],
   "rooms": [
