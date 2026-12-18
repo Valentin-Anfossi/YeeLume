@@ -503,6 +503,13 @@ ApplicationWindow {
                     Label { text: ((roomPane.room && roomPane.room.emoji) || "🚪") + " " + (roomPane.room ? roomPane.room.name : ""); font.pixelSize: 24; font.bold: true; color: "#f5f5f5"; elide: Text.ElideRight; Layout.fillWidth: true }
                     Label { text: (roomPane.room ? roomPane.room.count : 0) + " " + tr("bulbs_unit"); color: "#8fa3bf" }
                     Button { text: tr("edit"); onClicked: root.openRoomDialog(roomPane.room.name, roomPane.room.emoji, roomPane.room.bulbs) }
+                    Button {
+                        text: tr("delete")
+                        flat: true
+                        ToolTip.text: tr("del_room_tip")
+                        ToolTip.visible: hovered
+                        onClicked: roomDelDialog.open()
+                    }
                 }
 
                 RowLayout {
@@ -510,14 +517,6 @@ ApplicationWindow {
                     spacing: 10
                     Button { text: tr("room_on"); onClicked: backend.roomSetPower(roomPane.room.name, true) }
                     Button { text: tr("room_off"); onClicked: backend.roomSetPower(roomPane.room.name, false) }
-                    Button {
-                        text: "🗑"
-                        flat: true
-                        implicitHeight: 28
-                        ToolTip.text: tr("del_room_tip")
-                        ToolTip.visible: hovered
-                        onClicked: roomDelDialog.open()
-                    }
                 }
 
                 RowLayout {
