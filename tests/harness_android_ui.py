@@ -36,6 +36,7 @@ app.ctrl.scan(subnets=["127.0.0.0/29"])
 t0 = time.time()
 while len(app.ctrl.list_cards()) < 3 and time.time() - t0 < 10:
     time.sleep(0.1)
+app.tab = 'lights'
 app.main_scr.refresh_ui()
 cards = app.main_scr.list_box.children
 print("cards:", len(cards))

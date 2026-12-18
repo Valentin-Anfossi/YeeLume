@@ -47,6 +47,7 @@ TR = {
         "lamps": "lamp(s)", "no_bulbs": "No bulbs yet — scan or add one",
         "on": "on", "off": "off", "offline": "offline",
         "add_lamp": "＋ Add lamp", "settings": "⚙ Settings",
+        "tab_rooms": "Rooms", "tab_lights": "Lights", "rooms": "room(s)", "no_rooms": "No rooms yet",
         "back": "← Back", "brightness": "Brightness", "color": "Color",
         "ct": "White temp", "name": "Name", "save": "Save",
         "language": "Language", "scan_lan": "🔄 Scan LAN",
@@ -60,6 +61,7 @@ TR = {
         "lamps": "lampe(s)", "no_bulbs": "Aucune lampe — scanne ou ajoute-en une",
         "on": "allumée", "off": "éteinte", "offline": "hors ligne",
         "add_lamp": "＋ Ajouter", "settings": "⚙ Réglages",
+        "tab_rooms": "Pièces", "tab_lights": "Lampes", "rooms": "pièce(s)", "no_rooms": "Aucune pièce",
         "back": "← Retour", "brightness": "Luminosité", "color": "Couleur",
         "ct": "Température", "name": "Nom", "save": "OK",
         "language": "Langue", "scan_lan": "🔄 Scanner le réseau",
@@ -98,9 +100,10 @@ def hex_rgba(hx, a=1.0):
 # ---------- widgets custom ----------
 
 class DotButton(Widget):
-    """Pastille cliquable : halo or concentrique + cœur or (comme la desktop)."""
+    """Pastille cliquable : halo or concentrique + cœur or (comme la desktop).
+    size_hint_y=1 -> occupe toute la hauteur de la carte et se centre verticalement."""
     def __init__(self, on, **kw):
-        super().__init__(size_hint=(None, None), size=(dp(48), dp(48)), **kw)
+        super().__init__(size_hint=(None, 1), width=dp(48), **kw)
         self.on = on
         with self.canvas:
             if on:
@@ -268,12 +271,57 @@ class CTSlider(Slider):
 
 # ---------- écrans ----------
 
+class PullRefresh(ScrollView):
+    """Pull-to-refresh : en haut de la liste, si l'user tire vers le bas de plus
+    de 30 % de la hauteur d'écran, on déclenche on_refresh (une fois par geste)."""
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.on_refresh = None
+        self._pull = 0.0
+        self._fired = False
+
+    def on_touch_down(self, touch):
+        self._pull = 0.0
+        self._fired = False
+        return super().on_touch_down(touch)
+
+    def on_touch_move(self, touch):
+        from kivy.core.window import Window
+        if self.scroll_y >= 0.999 and touch.dy < 0:  # en haut, on tire vers le bas
+            self._pull += -touch.dy
+            if not self._fired and self._pull > 0.30 * Window.height:
+                self._fired = True
+                if self.on_refresh:
+                    self.on_refresh()
+        return super().on_touch_move(touch)
+
+
+class RoomCard(BoxLayout):
+    """Carte room (visuel pour l'instant) : emoji + nom + nombre de lampes."""
+    def __init__(self, app, room, index=0, **kw):
+        super().__init__(size_hint_y=None, height=dp(72), spacing=dp(10),
+                         padding=(dp(10), dp(6)), **kw)
+        with self.canvas.before:
+            Color(*(C_CARD_A if index % 2 else C_CARD_B))
+            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
+        self.bind(pos=self._upd, size=self._upd)
+        self.add_widget(Label(text=room.get("emoji") or "🚪", font_size="26sp",
+                              size_hint_x=None, width=dp(48), color=C_TEXT))
+        self.add_widget(Label(text=f"{room.get('name', '')}\n{len(room.get('bulbs', []))} {tr(app.lang, 'lamps')}",
+                              halign="left", valign="middle", color=C_TEXT))
+
+    def _upd(self, *a):
+        self._bg.pos = self.pos
+        self._bg.size = self.size
+
+
 class MainScreen(Screen):
     def build(self, app):
+        from kivy.factory import Factory
         self.app = app
         root = BoxLayout(orientation="vertical", spacing=0)
 
-        # header façon desktop : barre #1a1d24 + filet bas
+        # header : titre + status (plus de boutons refresh/all on/off)
         head = BoxLayout(size_hint_y=None, height=dp(56), spacing=dp(6),
                          padding=(dp(12), 0, dp(12), 0))
         with head.canvas.before:
@@ -283,30 +331,30 @@ class MainScreen(Screen):
             head._line = Rectangle(pos=head.pos, size=(head.width, dp(1)))
         head.bind(pos=lambda w, p: setattr(w._bg, "pos", p) or setattr(w._line, "pos", (p[0], p[1])))
         head.bind(size=lambda w, s: (setattr(w._bg, "size", s), setattr(w._line, "size", (s[0], dp(1)))))
-        from kivy.factory import Factory
         title = Label(text=tr(app.lang, "title"), bold=True, font_size="18sp",
                       size_hint_x=None, width=dp(128), color=C_TEXT)
         head.add_widget(title)
         self.status = Label(text="—", size_hint_x=1, color=C_SUB)
         head.add_widget(self.status)
-        rb = Factory.YButton(text=tr(app.lang, "refresh"), size_hint_x=None, width=dp(44))
-        rb.bind(on_release=lambda *a: app.ctrl.scan())
-        ob = Factory.YButton(text=tr(app.lang, "all_on"), size_hint_x=None, width=dp(64))
-        ob.bind(on_release=lambda *a: app.ctrl.all_on())
-        fb = Factory.YButton(text=tr(app.lang, "all_off"), size_hint_x=None, width=dp(64))
-        fb.bind(on_release=lambda *a: app.ctrl.all_off())
-        head.add_widget(rb); head.add_widget(ob); head.add_widget(fb)
         root.add_widget(head)
 
-        # liste
+        # onglets Rooms / Lights (Rooms par défaut)
+        tabs = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(6), padding=(dp(8), 0))
+        self.tab_rooms = Factory.YButton(text="🚪 " + tr(app.lang, "tab_rooms"))
+        self.tab_lights = Factory.YButton(text="💡 " + tr(app.lang, "tab_lights"))
+        self.tab_rooms.bind(on_release=lambda *a: app.set_tab("rooms"))
+        self.tab_lights.bind(on_release=lambda *a: app.set_tab("lights"))
+        tabs.add_widget(self.tab_rooms); tabs.add_widget(self.tab_lights)
+        root.add_widget(tabs)
+
+        # contenu (liste) avec pull-to-refresh
         self.list_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6),
                                   padding=(dp(8), dp(8)))
         self.list_box.bind(minimum_height=self.list_box.setter("height"))
-        sv = ScrollView(size_hint_y=1.0)
-        sv.add_widget(self.list_box)
-        root.add_widget(sv)
-        self.empty = Label(text=tr(app.lang, "no_bulbs"), color=C_SUB, size_hint_y=None, height=dp(40))
-        root.add_widget(self.empty)
+        self.sv = PullRefresh(size_hint_y=1.0)
+        self.sv.on_refresh = lambda: app.ctrl.scan()
+        self.sv.add_widget(self.list_box)
+        root.add_widget(self.sv)
 
         # barre du bas
         bottom = BoxLayout(size_hint_y=None, height=dp(58), spacing=dp(8), padding=(dp(8), dp(8)))
@@ -320,14 +368,34 @@ class MainScreen(Screen):
         return root
 
     def refresh_ui(self):
+        from kivy.factory import Factory
         app = self.app
         self.list_box.clear_widgets()
-        cards = [c for c in app.ctrl.list_cards() if c["online"]]
-        for i, c in enumerate(cards):
-            self.list_box.add_widget(BulbCard(app, c, index=i))
-        self.empty.text = tr(app.lang, "no_bulbs") if not cards else ""
-        self.empty.height = dp(40) if not cards else 0
-        self.status.text = f"{len(cards)} {tr(app.lang, 'lamps')}"
+        if app.tab == "rooms":
+            rooms = load_config().get("rooms", [])
+            for i, r in enumerate(rooms):
+                self.list_box.add_widget(RoomCard(app, r, index=i))
+            # bouton "+" carré en bas de la liste des rooms
+            plus = Factory.YButton(text="＋", size_hint_y=None, height=dp(56))
+            plus.bind(on_release=lambda *a: app.go("add"))
+            self.list_box.add_widget(plus)
+            self.status.text = f"{len(rooms)} {tr(app.lang, 'rooms')}"
+        else:
+            cards = [c for c in app.ctrl.list_cards() if c["online"]]
+            for i, c in enumerate(cards):
+                self.list_box.add_widget(BulbCard(app, c, index=i))
+            self.status.text = f"{len(cards)} {tr(app.lang, 'lamps')}"
+        # état visuel des onglets
+        self.tab_rooms.canvas.before.clear()
+        self.tab_lights.canvas.before.clear()
+        sel = C_CARD_SEL if app.tab == "rooms" else C_BTN
+        with self.tab_rooms.canvas.before:
+            Color(*sel)
+            RoundedRectangle(pos=self.tab_rooms.pos, size=self.tab_rooms.size, radius=[dp(8)])
+        sel = C_CARD_SEL if app.tab == "lights" else C_BTN
+        with self.tab_lights.canvas.before:
+            Color(*sel)
+            RoundedRectangle(pos=self.tab_lights.pos, size=self.tab_lights.size, radius=[dp(8)])
 
 
 class DetailScreen(Screen):
@@ -521,6 +589,7 @@ class AddScreen(Screen):
 class YeeLumeApp(App):
     def build(self):
         self.lang = load_config().get("language") or "en"
+        self.tab = "rooms"  # l'app s'ouvre sur l'onglet Rooms
         self.ctrl = BulbController(on_change=lambda *a: Clock.schedule_once(self.on_change, 0))
         self.sm = ScreenManager()
         self.main_scr = MainScreen(name="main")
@@ -553,6 +622,11 @@ class YeeLumeApp(App):
     def go(self, name):
         self.sm.current = name
         if name == "main":
+            self.main_scr.refresh_ui()
+
+    def set_tab(self, tab):
+        self.tab = tab
+        if self.sm.current == "main":
             self.main_scr.refresh_ui()
 
     def set_language(self, lang):
