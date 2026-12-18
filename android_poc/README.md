@@ -42,6 +42,9 @@ mkdir -p ~/.android/avd/emu.avd
 # lancer headless (pas besoin d'écran) :
 $HOME/android-sdk/emulator/emulator -avd emu -no-window -no-audio -no-boot-anim \
     -gpu swiftshader_indirect -accel on &
+# ou avec fenêtre (pour cliquer) : retirer -no-window
+# NOTE : avec une peau 1080x2400 la fenêtre SDL de Kivy peut rester letterboxée ;
+#   un AVD en 540x1200 (hw.lcd.width/height/density=240) plein écran marche bien.
 adb wait-for-device shell getprop sys.boot_completed   # attendre "1"
 
 # build (x86_64 est dans android.archs) puis install sur l'émulateur :
