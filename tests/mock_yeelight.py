@@ -74,6 +74,9 @@ def handle(addr, conn):
                     st["flowing"] = "0"
                     broadcast(addr, {"flowing": 0})
                     conn.sendall((json.dumps({"id": rid, "result": ["ok"]}) + "\r\n").encode())
+                elif method == "set_delayoff" and addr.endswith(".3"):
+                    # simule un vieux firmware qui refuse la méthode
+                    conn.sendall((json.dumps({"id": rid, "error": {"code": -32601, "message": "method not supported"}}) + "\r\n").encode())
                 elif method == "set_delayoff":
                     st["delayoff"] = str(params[0])
                     broadcast(addr, {"delayoff": st["delayoff"]})

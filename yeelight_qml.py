@@ -270,6 +270,7 @@ class Backend(QObject):
         self.model = BulbModel(self)
         self._pool = ThreadPoolExecutor(max_workers=8)
         self._notify_q = queue.Queue()   # items: ("status", msg) | ("ready", bulb) | ("found", [hosts])
+        self._unsupported = set()   # (host, feature) marquées 'method not supported' en live
         self._rooms_snapshot = None
         self._load_from_config()
         # timer UI : seul endroit où l'on émet des signaux du modèle
@@ -490,8 +491,8 @@ class Backend(QObject):
             "model": p.get("model", ""),
             "flowing": _int_or(p.get("flowing"), 0),
             "delayoff": _int_or(p.get("delayoff"), 0),
-            "supportsFlow": p.get("flowing") not in (None, ""),
-            "supportsDelayoff": p.get("delayoff") not in (None, ""),
+            "supportsFlow": p.get("flowing") not in (None, "") and (rec["host"], "flow") not in self._unsupported,
+            "supportsDelayoff": p.get("delayoff") not in (None, "") and (rec["host"], "delayoff") not in self._unsupported,
         }
 
     @Slot()
@@ -638,9 +639,11 @@ class Backend(QObject):
             self._notify_q.put(("status", f"lanctl: {e}"))
             return False
 
-    def _send(self, row, fn, msg, local):
+    def _send(self, row, fn, msg, local, unsupported=None):
         """Envoi optimiste : `local(b)` met à jour l'UI tout de suite ; si la commande
-        échoue côté lampe, on restaure les props d'avant (revert) et on refresh la row."""
+        échoue côté lampe, on restaure les props d'avant (revert) et on refresh la row.
+        Si l'erreur est 'method not supported' et `unsupported` est donné, la feature
+        est marquée non supportée pour cette lampe (contrôle caché)."""
         rec, b = self._row_bulb(row)
         if not b:
             return
@@ -655,6 +658,8 @@ class Backend(QObject):
             except BulbError as e:
                 b.props.clear()
                 b.props.update(old)
+                if unsupported and "not supported" in str(e).lower():
+                    self._unsupported.add((b.host, unsupported))
                 self._notify_q.put(("refresh_row", row))
                 self._notify_q.put(("status", str(e)))
         self._pool.submit(work)
@@ -732,7 +737,8 @@ class Backend(QObject):
             return
         self._send(row, lambda: b.flow(FLOW_DISCO) if on else b.flow_stop(),
                    self._tr("flow_on" if on else "flow_off", name=rec["name"]),
-                   lambda b: b.props.update({"flowing": "1" if on else "0"}))
+                   lambda b: b.props.update({"flowing": "1" if on else "0"}),
+                   unsupported="flow")
 
     @Slot(int, int)
     def setDelayoff(self, row, minutes):
@@ -741,7 +747,8 @@ class Backend(QObject):
             return
         self._send(row, lambda: b.delayoff(minutes),
                    self._tr("delayoff_set", name=rec["name"], m=minutes),
-                   lambda b: b.props.update({"delayoff": str(minutes)}))
+                   lambda b: b.props.update({"delayoff": str(minutes)}),
+                   unsupported="delayoff")
 
     @Slot()
     def allOn(self):
