@@ -18,20 +18,76 @@ ApplicationWindow {
     property string pendingHex: "#FFFFFF"
     property bool _syncing: false
     property int langVersion: 0
-    property int onlineCount: 0   // lampes actuellement en ligne (offline cachées de la liste)
+    property int onlineCount: 0   // lampes actuellement en ligne
+    property var bulbList: []     // vue triée : rooms/noms, puis offline à la fin
     property bool editingName: false   // édition inline du nom dans la card
     property var quickColors: []   // quick colors de la room (persistées en config)
 
-    function recountOnline() {
-        if (!backend) { root.onlineCount = 0; return }
-        const n = backend.bulbsModel.rowCount()
-        let c = 0, first = -1
-        for (let i = 0; i < n; i++) {
-            if (backend.bulbInfo(i).online) { c++; if (first < 0) first = i }
+    function displayIndexForRow(row) {
+        for (let i = 0; i < root.bulbList.length; i++) {
+            if (root.bulbList[i].backendRow === row)
+                return i
         }
-        root.onlineCount = c
-        // si la sélection courante est tombée offline, on resélectionne la 1ʳᵉ online
-        if (c > 0 && root.current >= 0 && root.current < n && !backend.bulbInfo(root.current).online)
+        return -1
+    }
+
+    function compareText(a, b) {
+        const aa = (a || "").toLowerCase()
+        const bb = (b || "").toLowerCase()
+        if (aa < bb) return -1
+        if (aa > bb) return 1
+        return 0
+    }
+
+    function compareBulbItems(a, b) {
+        // Les lampes sans room passent après les groupes de rooms.
+        if (a.hasRoom !== b.hasRoom)
+            return a.hasRoom ? -1 : 1
+        if (a.hasRoom) {
+            const roomOrder = root.compareText(a.roomSortKey, b.roomSortKey)
+            if (roomOrder !== 0) return roomOrder
+        }
+        const nameOrder = root.compareText(a.name, b.name)
+        if (nameOrder !== 0) return nameOrder
+        return root.compareText(a.host, b.host)
+    }
+
+    function recountOnline() {
+        if (!backend) { root.onlineCount = 0; root.bulbList = []; return }
+        const n = backend.bulbsModel.rowCount()
+        const online = [], offline = []
+        for (let i = 0; i < n; i++) {
+            const info = backend.bulbInfo(i)
+            const roomNames = root.roomNamesForHost(info.host)
+            // Une lampe multi-room reste unique : sa première room alphabétique
+            // détermine son groupe, tandis que le suffixe affiche toutes ses rooms.
+            const sortedRoomNames = roomNames.slice().sort(function(a, b) {
+                return root.compareText(a, b)
+            })
+            const item = {
+                backendRow: i,
+                name: info.name,
+                host: info.host,
+                online: info.online,
+                power: info.power,
+                bright: info.bright,
+                hex: info.hex,
+                hasRoom: sortedRoomNames.length > 0,
+                roomSortKey: sortedRoomNames.length ? sortedRoomNames[0] : ""
+            }
+            if (info.online)
+                online.push(item)
+            else
+                offline.push(item)
+        }
+        online.sort(function(a, b) { return root.compareBulbItems(a, b) })
+        offline.sort(function(a, b) { return root.compareBulbItems(a, b) })
+        root.onlineCount = online.length
+        root.bulbList = online.concat(offline)
+        // Si la sélection courante est offline, prendre la première lampe de la
+        // vue triée (et non la première ligne du modèle backend).
+        const first = online.length ? online[0].backendRow : -1
+        if (root.onlineCount > 0 && root.current >= 0 && root.current < n && !backend.bulbInfo(root.current).online)
             root.current = first
         root.refreshInfo()
     }
@@ -61,6 +117,21 @@ ApplicationWindow {
     }
     property var rooms: []
 
+    function roomNamesForHost(host) {
+        const names = []
+        for (let i = 0; i < root.rooms.length; i++) {
+            const room = root.rooms[i]
+            if ((room.bulbs || []).indexOf(host) >= 0)
+                names.push(room.name)
+        }
+        return names
+    }
+
+    function roomSuffixForHost(host) {
+        const names = root.roomNamesForHost(host)
+        return names.length ? " (" + names.join(", ") + ")" : ""
+    }
+
     function hsvToHex(h, s, v) {
         const c = v * s
         const x = c * (1 - Math.abs(((h / 60) % 2) - 1))
@@ -80,7 +151,6 @@ ApplicationWindow {
         if (!backend || root.current < 0 || root.current >= backend.bulbsModel.rowCount()) return
         root._syncing = true
         root.info = backend.bulbInfo(root.current)
-        list.currentIndex = root.current
         if (!brightSlider.pressed) brightSlider.value = root.info.bright
         if (!ctSlider.pressed) ctSlider.value = root.info.ct
         if (!powerSwitch.pressed) powerSwitch.checked = root.info.power
@@ -90,7 +160,12 @@ ApplicationWindow {
         root._syncing = false
     }
 
-    function refreshRooms() { if (backend) root.rooms = backend.roomsList }
+    function refreshRooms() {
+        if (backend) {
+            root.rooms = backend.roomsList
+            root.recountOnline()
+        }
+    }
 
     function openRoomDialog(name, emoji, hosts) {
         root.editingRoom = name || ""
@@ -133,7 +208,7 @@ ApplicationWindow {
     // envois throttlés pendant les drags
     Timer { id: colorTimer; interval: 120; onTriggered: backend.setColor(root.current, root.pendingHex) }
     Timer { id: brightTimer; interval: 150; onTriggered: backend.setBrightness(root.current, Math.round(brightSlider.value)) }
-    Timer { id: ctTimer; interval: 150; onTriggered: backend.setCt(root.current, Math.round(ctSlider.value)) }
+    Timer { id: ctTimer; interval: 150; onTriggered: backend.setCt(root.current, Math.round(ctSlider.value), Math.round(brightSlider.value)) }
     Timer { id: roomBrightTimer; interval: 150; onTriggered: { const r = root.currentRoom(); if (r) backend.roomSetBrightness(r.name, Math.round(roomBrightSlider.value)) } }
     Timer { id: roomCtTimer; interval: 150; onTriggered: { const r = root.currentRoom(); if (r) backend.roomSetCt(r.name, Math.round(roomCtSlider.value)) } }
     Timer { id: roomColorTimer; interval: 120; onTriggered: { const r = root.currentRoom(); if (r) backend.roomSetColor(r.name, root.pendingRoomHex) } }
@@ -200,11 +275,12 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     visible: !root.settingsMode && root.tab === "bulbs"
                     clip: true
-                    model: backend ? backend.bulbsModel : null
-                    currentIndex: root.current
+                    model: root.bulbList
+                    currentIndex: root.displayIndexForRow(root.current)
                     delegate: Rectangle {
                         id: del
                         required property int index
+                        required property int backendRow
                         required property string name
                         required property string host
                         required property bool online
@@ -212,16 +288,16 @@ ApplicationWindow {
                         required property int bright
                         required property string hex
                         width: list.width - 12
-                        height: online ? 66 : 0     // offline cachées de la liste
-                        visible: online
+                        height: 66
                         radius: 8
-                        opacity: online ? 1.0 : 0.45
-                        color: list.currentIndex === index ? "#2b3a55" : (index % 2 ? "#1a1d24" : "#171a21")
+                        opacity: online ? 1.0 : 0.55
+                        color: online && list.currentIndex === index ? "#2b3a55" : (index % 2 ? "#1a1d24" : "#171a21")
                         // MouseArea de sélection en PREMIER (dessous en z-order)
                         // sinon il recouvre les boutons/éditeurs et avale leurs clics
                         MouseArea {
                             anchors.fill: parent
-                            onClicked: { root.current = del.index; root.refreshInfo() }
+                            enabled: online
+                            onClicked: { root.current = del.backendRow; root.refreshInfo() }
                         }
                         RowLayout {
                             anchors.fill: parent
@@ -244,21 +320,41 @@ ApplicationWindow {
                                 // clic sur la pastille = toggle on/off de la lampe
                                 MouseArea {
                                     anchors.fill: parent
-                                    onClicked: backend.togglePower(del.index)
+                                    enabled: online
+                                    onClicked: backend.togglePower(del.backendRow)
                                 }
                             }
                             ColumnLayout {
                                 spacing: 2
                                 Layout.fillWidth: true
-                                Label {
-                                    text: name
-                                    color: "#eeeeee"; font.bold: true; elide: Text.ElideRight
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    verticalAlignment: Text.AlignVCenter
                                     Layout.fillHeight: true
+                                    spacing: 4
+                                    Label {
+                                        text: name
+                                        color: online ? "#eeeeee" : "#707680"
+                                        font.bold: true; elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        verticalAlignment: Text.AlignVCenter
+                                        Layout.fillHeight: true
+                                    }
+                                    Label {
+                                        text: root.roomSuffixForHost(host).trim()
+                                        visible: text.length > 0
+                                        color: "#8fa3bf"
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                        Layout.minimumWidth: 0
+                                        Layout.preferredWidth: Math.min(implicitWidth, del.width * 0.65)
+                                        Layout.maximumWidth: del.width * 0.65
+                                        verticalAlignment: Text.AlignVCenter
+                                        Layout.fillHeight: true
+                                    }
                                 }
                                 Label {
-                                    text: host + " · " + (!online ? tr("offline") : (power ? (tr("on") + " · " + bright + "%") : tr("off")))
+                                    text: !online ? tr("offline") : host + " · " + (power ? (tr("on") + " · " + bright + "%") : tr("off"))
                                     color: "#8fa3bf"; font.pixelSize: 11
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
@@ -267,7 +363,7 @@ ApplicationWindow {
                         }
                     }
                     Label {
-                        visible: root.onlineCount === 0
+                        visible: root.bulbList.length === 0
                         anchors.centerIn: parent
                         text: tr("no_bulbs")
                         horizontalAlignment: Text.AlignHCenter
@@ -374,7 +470,7 @@ ApplicationWindow {
             Layout.fillHeight: true
             color: "#171a21"
             radius: 10
-            visible: !root.settingsMode && root.tab === "bulbs" && root.onlineCount > 0
+            visible: !root.settingsMode && root.tab === "bulbs" && root.onlineCount > 0 && root.info.online === true
 
             ColumnLayout {
                 anchors.fill: parent
@@ -500,7 +596,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 from: 1700; to: 6500; stepSize: 50
                                 onMoved: ctTimer.restart()
-                                onPressedChanged: if (!pressed) backend.setCt(root.current, Math.round(value))
+                                onPressedChanged: if (!pressed) backend.setCt(root.current, Math.round(value), Math.round(brightSlider.value))
                             }
                         }
 
@@ -1008,5 +1104,5 @@ ApplicationWindow {
 
     }
 
-    Component.onCompleted: { root.refreshRooms(); root.recountOnline(); if (backend) root.quickColors = backend.quickColors() }
+    Component.onCompleted: { root.refreshRooms(); if (backend) root.quickColors = backend.quickColors() }
 }

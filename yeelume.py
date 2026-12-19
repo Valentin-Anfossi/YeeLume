@@ -119,6 +119,7 @@ class Bulb:
         self._id = 0
         self._pending = {}              # id -> (Event, holder)
         self._listeners = []            # callbacks(bulb, params) pour les notifs "props"
+        self._disconnect_listeners = [] # callbacks(bulb) quand le socket se ferme
         self._closed = False
         self.connect()
 
@@ -127,26 +128,47 @@ class Bulb:
     def connect(self):
         self._closed = True
         old = self._sock
+        self._sock = None
         if old is not None:
+            try:
+                old.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             try:
                 old.close()
             except OSError:
                 pass
-        self._sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
-        self._sock.settimeout(None)
+        sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
+        sock.settimeout(None)
+        self._sock = sock
         self._closed = False
-        t = threading.Thread(target=self._read_loop, daemon=True)
+        t = threading.Thread(target=self._read_loop, args=(sock,), daemon=True)
         t.start()
 
     def close(self):
+        """Fermeture volontaire : elle ne doit pas être signalée comme une panne."""
         self._closed = True
-        try:
-            self._sock.close()
-        except OSError:
-            pass
+        sock = self._sock
+        self._sock = None
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                sock.close()
+            except OSError:
+                pass
 
     def add_listener(self, cb):
         self._listeners.append(cb)
+
+    def add_disconnect_listener(self, cb):
+        self._disconnect_listeners.append(cb)
+
+    @property
+    def is_connected(self):
+        return not self._closed and self._sock is not None
 
     def _emit(self, params):
         # vieux firmwares : la notif après set_ct ne contient que {"ct": ...} sans
@@ -165,11 +187,13 @@ class Bulb:
             except Exception:
                 pass
 
-    def _read_loop(self):
+    def _read_loop(self, sock):
         buf = b""
         try:
-            while not self._closed:
-                chunk = self._sock.recv(4096)
+            # Le socket local évite qu'un ancien reader lise le nouveau socket
+            # après une reconnexion, et permet d'ignorer ses anciens événements.
+            while not self._closed and sock is self._sock:
+                chunk = sock.recv(4096)
                 if not chunk:
                     break
                 buf += chunk
@@ -194,6 +218,19 @@ class Bulb:
                 holder["msg"] = {"error": {"code": "conn", "message": "connexion perdue"}}
                 ev.set()
             self._pending.clear()
+            # Une fermeture demandée par close()/connect() n'est pas une panne.
+            disconnected = not self._closed and sock is self._sock
+            if disconnected:
+                self._closed = True
+                for cb in list(self._disconnect_listeners):
+                    try:
+                        cb(self)
+                    except Exception:
+                        pass
+            try:
+                sock.close()
+            except OSError:
+                pass
 
     def call(self, method, params=None, timeout=None):
         """Envoie une requête JSON-RPC et attend la réponse correspondante (par id)."""
@@ -208,7 +245,10 @@ class Bulb:
                 self._pending[rid] = (ev, holder)
                 req = (json.dumps({"id": rid, "method": method, "params": params}) + "\r\n").encode()
                 try:
-                    self._sock.sendall(req)
+                    sock = self._sock
+                    if sock is None:
+                        raise OSError("socket fermé")
+                    sock.sendall(req)
                 except OSError as e:
                     self._pending.pop(rid, None)
                     last_err = e

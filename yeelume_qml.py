@@ -300,8 +300,14 @@ class Backend(QObject):
             self._notify_q.put(("status", self._tr("unreachable", name=name, ip=ip)))
             print(f"[qml] {ip}: {e}", file=sys.stderr)
             return
+        # Le callback tourne dans le reader TCP : il ne fait que déposer un
+        # message dans la queue, jamais de signal Qt depuis ce thread.
+        b.add_disconnect_listener(self._on_bulb_disconnect)
         # le reader du Bulb met à jour b.props ; on ne fait que signaler "bulb prête"
         self._notify_q.put(("ready", b))
+
+    def _on_bulb_disconnect(self, b):
+        self._notify_q.put(("disconnected", b))
 
     # ---------- tick UI (thread principal) ----------
 
@@ -317,6 +323,8 @@ class Backend(QObject):
                 self.statusMessage.emit(item[1])
             elif kind == "ready":
                 self._attach_bulb(item[1])
+            elif kind == "disconnected":
+                self._mark_offline(item[1])
             elif kind == "found":
                 self._apply_found(item)
             elif kind == "refresh_row":
@@ -366,9 +374,22 @@ class Backend(QObject):
                 if row >= 0:
                     self._notify_q.put(("refresh_row", row))
 
-    def _attach_bulb(self, b):
+    def _mark_offline(self, b):
         row = self.model.find_row(b.host)
         if row < 0:
+            return
+        rec = self.model.row(row)
+        # Une ancienne connexion ne doit jamais marquer offline son remplaçant.
+        if rec["bulb"] is not b:
+            return
+        rec["bulb"] = None
+        rec["snap"] = None
+        self.model.row_changed(row)
+        self.statusMessage.emit(self._tr("offline_msg", name=rec["name"], host=rec["host"]))
+
+    def _attach_bulb(self, b):
+        row = self.model.find_row(b.host)
+        if row < 0 or not b.is_connected:
             return
         rec = self.model.row(row)
         rec["bulb"] = b
@@ -685,6 +706,10 @@ class Backend(QObject):
             except BulbError as e:
                 b.props.clear()
                 b.props.update(old)
+                # Si la reconnexion a échoué, le socket n'est plus utilisable :
+                # ne pas laisser la lampe artificiellement online dans le modèle.
+                if not b.is_connected:
+                    self._notify_q.put(("disconnected", b))
                 if unsupported and "not supported" in str(e).lower():
                     self._unsupported.add((b.host, unsupported))
                 self._notify_q.put(("refresh_row", row))
@@ -734,25 +759,47 @@ class Backend(QObject):
                    lambda b: b.props.update({"rgb": str(val), "color_mode": "2"}))
 
     @Slot(int, int)
-    def setCt(self, row, k):
+    @Slot(int, int, int)
+    def setCt(self, row, k, bright=None):
+        """Change le CT, avec éventuellement la luminosité de la light card.
+
+        Les appels à deux arguments (rooms, anciens harnais) gardent le comportement
+        CT seul. La light card passe la valeur actuelle de son slider brightness en
+        troisième argument, pour ne pas dépendre d'une propriété pas encore sync.
+        """
         rec, b = self._row_bulb(row)
         if not b:
             return
+        if bright is not None:
+            bright = max(1, min(100, int(bright)))
         model = (b.props.get("model") or "")
         if model.startswith("strip"):
             # les strips n'ont pas de mode blanc/CT : on émule par une couleur RGB
             # (avec décalage +1000 K, sinon le strip paraît trop chaud vs les autres)
             r, g, bb = self._kelvin_to_rgb(k + self.STRIP_CT_OFFSET_K)
             val = (r << 16) | (g << 8) | bb
-            fn = lambda: b.rgb(val, effect="smooth", duration=400)
+            ct_props = {"ct": str(k), "color_mode": "1", "rgb": str(val)}
             msg = self._tr("ct_emulated", name=rec["name"], k=k, c=f"{val:06X}")
-            def local(b):
-                b.props.update({"ct": str(k), "color_mode": "1", "rgb": str(val)})
+            def send_ct():
+                b.rgb(val, effect="smooth", duration=400)
         else:
-            fn = lambda: b.ct(k, "smooth", 400)
+            ct_props = {"ct": str(k), "color_mode": "1"}
             msg = self._tr("ct_set", name=rec["name"], k=k)
-            def local(b):
-                b.props.update({"ct": str(k), "color_mode": "1"})
+            def send_ct():
+                b.ct(k, "smooth", 400)
+
+        def fn():
+            # Envoyer d'abord la luminosité demandée, puis le CT/RGB : les deux
+            # valeurs du slider sont ainsi appliquées lors d'un changement de CT.
+            if bright is not None:
+                b.bright(bright, "smooth", 300)
+            send_ct()
+
+        def local(b):
+            b.props.update(ct_props)
+            if bright is not None:
+                b.props.update({"bright": str(bright)})
+
         # mise à jour locale immédiate : le slider température ne revient pas en
         # arrière ; revert sur les anciennes valeurs si la commande échoue
         self._send(row, fn, msg, local)
