@@ -94,7 +94,8 @@ def cmd_discover(args):
     for b in found:
         ip = b.host
         name = (known.get(ip, {}).get("name")) or b.props.get("name") or ip
-        merged.append({"ip": ip, "name": name})
+        merged.append({"ip": ip, "id": known.get(ip, {}).get("id") or f"bulb:{ip}",
+                       "name": name})
         print(f"💡 {ip}  modèle={b.props.get('model')}  fw={b.props.get('fw_ver')}  nom='{b.props.get('name') or ''}'")
         b.close()
     for ip, spec in known.items():

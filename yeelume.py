@@ -12,13 +12,24 @@ Protocole "Yeelight WiFi LED" :
 Spec : https://www.yeelight.com/download/Yeelight_Inter-Operation_Spec.pdf
 """
 import concurrent.futures
+from contextlib import contextmanager
+import contextvars
 import ipaddress
 import json
 import os
 import socket
 import threading
+import time
+import uuid
 
 DEFAULT_PORT = 55443
+# Une commande par seconde et par lampe (60/min), pas une enveloppe à consommer.
+# 0 désactive l'attente, uniquement pour les tests ou un usage explicitement configuré.
+try:
+    COMMAND_INTERVAL_SECONDS = max(0.0, float(os.environ.get(
+        "YEELUME_COMMAND_INTERVAL_SECONDS", "1")))
+except ValueError:
+    COMMAND_INTERVAL_SECONDS = 1.0
 
 
 def _default_config_dir():
@@ -94,6 +105,7 @@ def kelvin_to_rgb(k):
 DEFAULT_CONFIG = {
     "bulbs": [],            # [{"ip": "192.168.1.40", "name": "Chambre"}]
     "rooms": [],            # [{"name": "Salon", "bulbs": ["192.168.1.40", ...]}]
+    "scenes": [],           # [{"name": "New scene", ...}] — future actions de scene
     "subnets": "auto",      # "auto" ou ["192.168.1.0/24", ...]
     "effect": "smooth",     # smooth | sudden
     "duration": 400,        # ms pour les transitions "smooth"
@@ -101,18 +113,317 @@ DEFAULT_CONFIG = {
 }
 
 
+SCENE_VERSION = 2
+
+
+def new_id(prefix):
+    """Identifiant opaque pour une scene, une room ou une lampe."""
+    return f"{prefix}_{uuid.uuid4().hex}"
+
+
+def _config_int(value, default):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _config_bool(value, default=False):
+    if value is None:
+        return default
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "on", "yes")
+    return bool(value)
+
+
+def _normalize_color(color):
+    if isinstance(color, str):
+        color = {"mode": "rgb", "value": color}
+    if not isinstance(color, dict):
+        color = {}
+    if color.get("mode") == "ct":
+        return {"mode": "ct", "value": max(1700, min(6500, _config_int(color.get("value"), 4000)))}
+    value = color.get("value", "#FFFFFF")
+    if isinstance(value, int):
+        value = f"#{value:06X}"
+    value = str(value)
+    if not value.startswith("#"):
+        value = "#" + value
+    try:
+        value = f"#{int(value.lstrip('#'), 16):06X}"
+    except ValueError:
+        value = "#FFFFFF"
+    return {"mode": "rgb", "value": value.upper()}
+
+
+def normalize_scene(scene, index=0, rooms=None, bulbs=None):
+    """Normalise une scene sans supprimer les champs des modes futurs."""
+    rooms = rooms or []
+    bulbs = bulbs or []
+    s = dict(scene) if isinstance(scene, dict) else {}
+    name = str(s.get("name") or "New scene").strip() or "New scene"
+    s["name"] = name
+    s["id"] = str(s.get("id") or f"scene:{name}")
+    version = _config_int(s.get("version"), SCENE_VERSION)
+    s["mode"] = str(s.get("mode") or "simple")
+
+    target = s.get("target")
+    if isinstance(target, str):
+        # Les premières versions pouvaient stocker directement un nom de room
+        # ou une IP. On détecte les deux avant de converger vers un ID opaque.
+        legacy_id = target
+        if any(legacy_id in (r.get("id"), r.get("name")) for r in rooms):
+            target = {"type": "room", "id": legacy_id}
+        elif any(legacy_id in (b.get("id"), b.get("ip")) for b in bulbs):
+            target = {"type": "light", "id": legacy_id}
+        else:
+            target = {"type": "room" if rooms else "light", "id": legacy_id}
+    target = dict(target) if isinstance(target, dict) else {}
+    target_type = target.get("type") or (
+        "light" if target.get("host") or target.get("ip") else ("room" if rooms else "light"))
+    target_id = (target.get("id") or target.get("name") or
+                 target.get("host") or target.get("ip") or "")
+    # MIGRATION : accepter les anciens targets basés sur un nom ou une IP.
+    if target_type == "room":
+        for room in rooms:
+            if target_id in (room.get("id"), room.get("name")):
+                target_id = room.get("id") or room.get("name")
+                break
+    elif target_type == "light":
+        for bulb in bulbs:
+            if target_id in (bulb.get("id"), bulb.get("ip")):
+                target_id = bulb.get("id") or bulb.get("ip")
+                break
+    if not target_id:
+        if target_type == "room" and rooms:
+            target_id = rooms[0].get("id") or rooms[0].get("name", "")
+        elif bulbs:
+            target_type = "light"
+            target_id = bulbs[0].get("id") or bulbs[0].get("ip", "")
+    target["type"] = target_type
+    target["id"] = target_id
+    target.pop("name", None)
+    target.pop("host", None)
+    target.pop("ip", None)
+    s["target"] = target
+
+    raw_simple = s.get("simple")
+    simple = dict(raw_simple) if isinstance(raw_simple, dict) else {}
+    simple["on"] = _config_bool(simple.get("on"), True)
+    simple["color"] = _normalize_color(simple.get("color"))
+    simple["brightness"] = max(1, min(100, _config_int(simple.get("brightness"), 100)))
+    s["simple"] = simple
+
+    # Timeline v2 : une seule piste, des états clés en millisecondes. Les IDs
+    # par défaut sont déterministes pour ne pas réécrire la config à chaque load.
+    raw_timeline = s.get("timeline")
+    if not isinstance(raw_timeline, dict):
+        raw_timeline = s.get("timed") if isinstance(s.get("timed"), dict) else {}
+    timeline = dict(raw_timeline)
+    duration = max(100, min(3600000, _config_int(timeline.get("duration"), 5000)))
+    timeline["duration"] = duration
+    raw_frames = timeline.get("keyframes", timeline.get("frames"))
+    if not isinstance(raw_frames, (list, tuple)) or not raw_frames:
+        raw_frames = [
+            {"time": 0, "on": simple["on"], "brightness": simple["brightness"],
+             "color": simple["color"]},
+            {"time": duration, "on": simple["on"], "brightness": simple["brightness"],
+             "color": simple["color"]},
+        ]
+    frames = []
+    used_frame_ids = set()
+    for i, raw in enumerate(raw_frames):
+        frame = dict(raw) if isinstance(raw, dict) else {}
+        default_time = round(duration * i / max(1, len(raw_frames) - 1))
+        frame_id = str(frame.get("id") or f"{s['id']}:kf:{i}")
+        if frame_id in used_frame_ids:
+            frame_id = f"{frame_id}:{i}"
+        used_frame_ids.add(frame_id)
+        frame["id"] = frame_id
+        frame["time"] = max(0, min(duration, _config_int(frame.get("time"), default_time)))
+        frame["on"] = _config_bool(frame.get("on"), simple["on"])
+        frame["brightness"] = max(1, min(100, _config_int(frame.get("brightness"), simple["brightness"])))
+        frame["color"] = _normalize_color(frame.get("color") or simple["color"])
+        frames.append(frame)
+    frames.sort(key=lambda frame: frame["time"])
+    timeline["keyframes"] = frames
+    s["timeline"] = timeline
+
+    raw_playback = s.get("playback")
+    playback = dict(raw_playback) if isinstance(raw_playback, dict) else {}
+    playback["on_manual"] = playback.get("on_manual", "stop")
+    legacy_repeat = _config_bool(playback.get("repeat"), False)
+    if playback.get("end_mode") not in ("hold", "repeat", "pingpong"):
+        playback["end_mode"] = "repeat" if legacy_repeat else "hold"
+    # Ancien champ conservé comme miroir pour les configs v1.
+    playback["repeat"] = playback["end_mode"] == "repeat"
+    s["playback"] = playback
+    s["version"] = max(version, SCENE_VERSION)
+    return s
+
+
+def normalize_config(cfg):
+    """Ajoute les IDs et les défauts de scenes, y compris aux vieux configs."""
+    out = dict(cfg)
+    bulbs = []
+    for i, raw in enumerate(cfg.get("bulbs") or []):
+        bulb = dict(raw) if isinstance(raw, dict) else {"ip": str(raw)}
+        bulb["id"] = str(bulb.get("id") or f"bulb:{bulb.get('ip', i)}")
+        bulbs.append(bulb)
+    rooms = []
+    for i, raw in enumerate(cfg.get("rooms") or []):
+        room = dict(raw) if isinstance(raw, dict) else {"name": str(raw)}
+        room["id"] = str(room.get("id") or f"room:{room.get('name', i)}")
+        room["bulbs"] = list(room.get("bulbs") or [])
+        rooms.append(room)
+    scenes = []
+    used_ids = set()
+    for i, raw in enumerate(cfg.get("scenes") or []):
+        scene = normalize_scene(raw, i, rooms, bulbs)
+        if scene["id"] in used_ids:
+            scene["id"] = f"{scene['id']}:{i}"
+        used_ids.add(scene["id"])
+        scenes.append(scene)
+    out["bulbs"] = bulbs
+    out["rooms"] = rooms
+    out["scenes"] = scenes
+    return out
+
+
 class BulbError(Exception):
     pass
+
+
+class CommandSuperseded(BulbError):
+    """Une commande en attente a été remplacée par une plus récente."""
+
+
+_CALL_CANCEL_CHECK = contextvars.ContextVar("yeelume_call_cancel_check", default=None)
+_CALL_BACKGROUND = contextvars.ContextVar("yeelume_call_background", default=False)
+
+
+@contextmanager
+def call_background():
+    """Marque une lecture/sonde qui doit céder la place aux commandes user."""
+    token = _CALL_BACKGROUND.set(True)
+    try:
+        yield
+    finally:
+        _CALL_BACKGROUND.reset(token)
+
+
+@contextmanager
+def call_cancellation(check):
+    """Contexte worker : annule un appel si `check()` devient faux."""
+    token = _CALL_CANCEL_CHECK.set(check)
+    try:
+        yield
+    finally:
+        _CALL_CANCEL_CHECK.reset(token)
+
+
+class CommandRateLimiter:
+    """Espace les envois JSON-RPC d'une lampe et ne garde que le dernier en attente.
+
+    Le premier appel est immédiat. Ensuite, deux envois sont séparés par
+    ``interval`` secondes. Si plusieurs appels attendent le même créneau, seul
+    le plus récent est conservé ; les autres lèvent :class:`CommandSuperseded`.
+    L'attente reste dans le thread appelant (un worker pour l'app QML), jamais
+    dans la boucle Qt. Une commande dont le créneau est déjà attribué ou qui
+    est partie n'est pas rappelée. Avec ``replace=False`` (lectures/sondes de
+    fond), l'appel cède s'il existe déjà une commande en attente ; une
+    commande utilisateur normale pourra toujours remplacer cette sonde.
+    """
+
+    def __init__(self, interval=COMMAND_INTERVAL_SECONDS, clock=None):
+        self.interval = max(0.0, float(interval))
+        self._clock = clock or time.monotonic
+        self._condition = threading.Condition()
+        self._next_send = 0.0
+        self._ticket = 0
+        self._waiter = None       # ticket du seul appel en attente autorisé
+
+    def acquire(self, cancel_check=None, replace=True):
+        """Réserve un créneau, False si annulé, ou lève CommandSuperseded.
+
+        ``replace=False`` est réservé aux tâches de fond : elles ne remplacent
+        jamais une commande qui attend déjà.
+        """
+        if self.interval <= 0:
+            return cancel_check is None or bool(cancel_check())
+        with self._condition:
+            # Un worker annulé ne doit jamais évincer la commande valide en attente.
+            if cancel_check is not None and not cancel_check():
+                return False
+            if not replace and self._waiter is not None:
+                raise CommandSuperseded("tâche de fond différée")
+            self._ticket += 1
+            ticket = self._ticket
+            # Une nouvelle arrivée remplace immédiatement l'ancienne commande en attente.
+            self._waiter = ticket
+            self._condition.notify_all()
+            while True:
+                if cancel_check is not None and not cancel_check():
+                    if self._waiter == ticket:
+                        self._waiter = None
+                    self._condition.notify_all()
+                    return False
+                if self._waiter != ticket:
+                    raise CommandSuperseded("commande remplacée par une plus récente")
+                now = self._clock()
+                if now >= self._next_send:
+                    self._next_send = now + self.interval
+                    self._waiter = None
+                    self._condition.notify_all()
+                    return True
+                wait = max(0.001, self._next_send - now)
+                # Le polling borné permet à Stop de réveiller un worker même si
+                # personne ne notifie la condition.
+                self._condition.wait(min(wait, 0.1))
+
+    def reset(self):
+        with self._condition:
+            self._ticket += 1
+            self._waiter = None
+            self._next_send = 0.0
+            self._condition.notify_all()
+
+
+_COMMAND_LIMITERS = {}
+_COMMAND_LIMITERS_LOCK = threading.Lock()
+
+
+def _command_limiter_for(host, port):
+    """Partage le limiter entre toutes les connexions YeeLume d'une même lampe."""
+    key = (host, port)
+    with _COMMAND_LIMITERS_LOCK:
+        limiter = _COMMAND_LIMITERS.get(key)
+        if limiter is None:
+            limiter = CommandRateLimiter()
+            _COMMAND_LIMITERS[key] = limiter
+        return limiter
+
+
+def reset_command_rate_limiters():
+    """Réinitialise les limiters (utile pour les tests)."""
+    with _COMMAND_LIMITERS_LOCK:
+        limiters = list(_COMMAND_LIMITERS.values())
+        _COMMAND_LIMITERS.clear()
+    for limiter in limiters:
+        limiter.reset()
 
 
 class Bulb:
     """Une lampe Yeelight, avec socket persistant + thread de lecture."""
 
-    def __init__(self, host, port=DEFAULT_PORT, name=None, timeout=4.0):
+    def __init__(self, host, port=DEFAULT_PORT, name=None, timeout=4.0,
+                 rate_limiter=None):
         self.host = host
         self.port = port
         self.name = name or host
         self.timeout = timeout
+        self._rate_limiter = (rate_limiter if rate_limiter is not None
+                              else _command_limiter_for(host, port))
         self.props = {}                 # dernières propriétés connues
         self._sock = None
         self._lock = threading.Lock()
@@ -187,6 +498,10 @@ class Bulb:
             except Exception:
                 pass
 
+    def _pop_pending(self, rid):
+        with self._lock:
+            return self._pending.pop(rid, None)
+
     def _read_loop(self, sock):
         buf = b""
         try:
@@ -205,8 +520,9 @@ class Bulb:
                         msg = json.loads(line.decode())
                     except (ValueError, UnicodeDecodeError):
                         continue
-                    if "id" in msg and msg["id"] in self._pending:
-                        ev, holder = self._pending.pop(msg["id"])
+                    pending = self._pop_pending(msg["id"]) if "id" in msg else None
+                    if pending is not None:
+                        ev, holder = pending
                         holder["msg"] = msg
                         ev.set()
                     elif msg.get("method") == "props":
@@ -214,14 +530,21 @@ class Bulb:
         except OSError:
             pass
         finally:
-            for ev, holder in self._pending.values():
+            # Ne faillir que les requêtes de ce socket : une reconnexion peut
+            # déjà avoir des requêtes plus récentes en cours sur le nouveau.
+            with self._lock:
+                pending = [(rid, ev, holder) for rid, (ev, holder) in self._pending.items()
+                           if holder.get("sock", sock) is sock]
+                for rid, _ev, _holder in pending:
+                    self._pending.pop(rid, None)
+                disconnected = not self._closed and sock is self._sock
+                if disconnected:
+                    self._closed = True
+            for _rid, ev, holder in pending:
                 holder["msg"] = {"error": {"code": "conn", "message": "connexion perdue"}}
                 ev.set()
-            self._pending.clear()
             # Une fermeture demandée par close()/connect() n'est pas une panne.
-            disconnected = not self._closed and sock is self._sock
             if disconnected:
-                self._closed = True
                 for cb in list(self._disconnect_listeners):
                     try:
                         cb(self)
@@ -233,7 +556,12 @@ class Bulb:
                 pass
 
     def call(self, method, params=None, timeout=None):
-        """Envoie une requête JSON-RPC et attend la réponse correspondante (par id)."""
+        """Envoie une requête JSON-RPC et attend la réponse correspondante (par id).
+
+        Le lock ne couvre que l'allocation de l'id et l'écriture socket : un
+        worker peut ainsi attendre le limiter ou une réponse sans empêcher une
+        commande plus récente de le remplacer.
+        """
         params = list(params) if params is not None else []
         last_err = None
         for attempt in (1, 2):
@@ -241,33 +569,61 @@ class Bulb:
                 self._id += 1
                 rid = self._id
                 ev = threading.Event()
-                holder = {}
+                sock = self._sock
+                holder = {"sock": sock}
                 self._pending[rid] = (ev, holder)
                 req = (json.dumps({"id": rid, "method": method, "params": params}) + "\r\n").encode()
-                try:
-                    sock = self._sock
-                    if sock is None:
-                        raise OSError("socket fermé")
+            try:
+                if sock is None:
+                    raise OSError("socket fermé")
+                # Chaque tentative passe par le limiter : un retry est un nouvel
+                # envoi et peut donc être remplacé comme n'importe quel autre.
+                cancel_check = _CALL_CANCEL_CHECK.get()
+                if _CALL_BACKGROUND.get():
+                    allowed = self._rate_limiter.acquire(cancel_check, replace=False)
+                elif cancel_check is None:
+                    allowed = self._rate_limiter.acquire()
+                else:
+                    allowed = self._rate_limiter.acquire(cancel_check)
+                # Revérifier après l'attente évite d'envoyer une vieille
+                # keyframe après un Stop ou une nouvelle Apply.
+                if allowed is False or (cancel_check is not None and not cancel_check()):
+                    raise BulbError(f"{self.host}: commande annulée")
+                with self._lock:
+                    if self._sock is not sock:
+                        raise OSError("socket changé pendant l'attente")
+                    if cancel_check is not None and not cancel_check():
+                        raise BulbError(f"{self.host}: commande annulée")
+                    # Les écritures restent sérialisées pour ne pas entrelacer
+                    # deux trames JSON sur le socket persistant.
                     sock.sendall(req)
-                except OSError as e:
-                    self._pending.pop(rid, None)
-                    last_err = e
-                    if attempt == 2:
-                        raise BulbError(f"{self.host}: envoi impossible ({e})")
-                    try:
-                        self.connect()  # tente une reconnexion puis réessaie
-                    except OSError as e2:
-                        raise BulbError(f"{self.host}: reconnexion impossible ({e2})")
-                    continue
-                ok = ev.wait(timeout or self.timeout)
-                if not ok:
-                    self._pending.pop(rid, None)
-                    raise BulbError(f"{self.host}: timeout sur '{method}'")
-                msg = holder.get("msg") or {}
-                if "error" in msg:
-                    err = msg["error"]
-                    raise BulbError(f"{self.host}: {method} -> {err.get('message', err)}")
-                return msg.get("result")
+            except BulbError:
+                self._pop_pending(rid)
+                raise
+            except OSError as e:
+                self._pop_pending(rid)
+                last_err = e
+                if attempt == 2:
+                    raise BulbError(f"{self.host}: envoi impossible ({e})")
+                try:
+                    with self._lock:
+                        # Une autre connexion a peut-être déjà reconnecté la lampe.
+                        if self._sock is sock or self._sock is None:
+                            self.connect()
+                except OSError as e2:
+                    raise BulbError(f"{self.host}: reconnexion impossible ({e2})")
+                continue
+            # Ne pas garder _lock pendant l'attente : les réponses sont routées
+            # par id et une nouvelle commande doit pouvoir entrer dans le limiter.
+            ok = ev.wait(timeout or self.timeout)
+            self._pop_pending(rid)
+            if not ok:
+                raise BulbError(f"{self.host}: timeout sur '{method}'")
+            msg = holder.get("msg") or {}
+            if "error" in msg:
+                err = msg["error"]
+                raise BulbError(f"{self.host}: {method} -> {err.get('message', err)}")
+            return msg.get("result")
         raise BulbError(f"{self.host}: échec ({last_err})")
 
     # ---------- haut niveau ----------
@@ -281,6 +637,10 @@ class Bulb:
             try:
                 res = self.call("get_prop", chunk)
                 d.update(zip(chunk, res))
+            except CommandSuperseded:
+                # Ne pas laisser une ancienne lecture continuer à voler des
+                # créneaux à la commande utilisateur qui l'a remplacée.
+                raise
             except BulbError:
                 continue
         # vieux firmwares : get_prop rapporte un color_mode peu fiable (il peut rester
@@ -405,9 +765,11 @@ def discover(subnets="auto", port=DEFAULT_PORT, probe_timeout=2.5):
     def probe(host):
         fallback = None
         for _attempt in (1, 2):   # retry : une lampe peut être lente à répondre
+            b = None
             try:
                 b = Bulb(host, port=port, timeout=probe_timeout)
-                res = b.get_props(["model", "name", "fw_ver"])
+                with call_background():
+                    res = b.get_props(["model", "name", "fw_ver"])
                 if res.get("model"):
                     b.props.update(res)
                     return b
@@ -416,6 +778,15 @@ def discover(subnets="auto", port=DEFAULT_PORT, probe_timeout=2.5):
                     fallback = (b, res)
                 else:
                     b.close()
+            except CommandSuperseded:
+                # Ne pas réessayer une sonde remplacée par une commande plus
+                # récente. Si le port était ouvert, conserver tout de même l'hôte.
+                if b is not None:
+                    if fallback is None:
+                        fallback = (b, {})
+                    elif b is not fallback[0]:
+                        b.close()
+                break
             except Exception:
                 pass
         if fallback is not None:
@@ -443,10 +814,10 @@ def load_config():
         cfg = {}
     merged = dict(DEFAULT_CONFIG)
     merged.update(cfg)
-    return merged
+    return normalize_config(merged)
 
 
 def save_config(cfg):
     os.makedirs(CONFIG_DIR, exist_ok=True)
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2, ensure_ascii=False)
+        json.dump(normalize_config(cfg), f, indent=2, ensure_ascii=False)
