@@ -12,7 +12,7 @@ Protocole "Yeelight WiFi LED" :
 Spec : https://www.yeelight.com/download/Yeelight_Inter-Operation_Spec.pdf
 """
 import concurrent.futures
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import contextvars
 import ipaddress
 import json
@@ -120,7 +120,9 @@ DEFAULT_CONFIG = {
 }
 
 
-SCENE_VERSION = 2
+SCENE_VERSION = 3
+STEP_DELAY_MIN_MS = 1000
+STEP_DELAY_MAX_MS = 60000
 
 
 def new_id(prefix):
@@ -177,7 +179,7 @@ def _normalize_color(color):
 
 
 def normalize_scene(scene, index=0, rooms=None, bulbs=None):
-    """Normalise une scene sans supprimer les champs des modes futurs."""
+    """Normalise une scene v3 et migre les anciens champs Simple/Timed."""
     rooms = rooms or []
     bulbs = bulbs or []
     s = dict(scene) if isinstance(scene, dict) else {}
@@ -185,7 +187,8 @@ def normalize_scene(scene, index=0, rooms=None, bulbs=None):
     s["name"] = name
     s["id"] = str(s.get("id") or f"scene:{name}")
     version = _config_int(s.get("version"), SCENE_VERSION)
-    s["mode"] = str(s.get("mode") or "simple")
+    raw_mode = str(s.get("mode") or "preset")
+    s["mode"] = "preset" if raw_mode == "simple" else raw_mode
 
     target = s.get("target")
     if isinstance(target, str):
@@ -227,56 +230,53 @@ def normalize_scene(scene, index=0, rooms=None, bulbs=None):
     target.pop("ip", None)
     s["target"] = target
 
-    raw_simple = s.get("simple")
-    simple = dict(raw_simple) if isinstance(raw_simple, dict) else {}
-    simple["on"] = _config_bool(simple.get("on"), True)
-    simple["color"] = _normalize_color(simple.get("color"))
-    simple["brightness"] = max(1, min(100, _config_int(simple.get("brightness"), 100)))
-    s["simple"] = simple
+    raw_preset = s.get("preset")
+    if not isinstance(raw_preset, dict):
+        raw_preset = s.get("simple")       # legacy v2
+    preset = dict(raw_preset) if isinstance(raw_preset, dict) else {}
+    preset["on"] = _config_bool(preset.get("on"), True)
+    preset["color"] = _normalize_color(preset.get("color"))
+    preset["brightness"] = max(1, min(100, _config_int(preset.get("brightness"), 100)))
+    s["preset"] = preset
+    s.pop("simple", None)
 
-    # Timeline v2 : une seule piste, des états clés en millisecondes. Les IDs
-    # par défaut sont déterministes pour ne pas réécrire la config à chaque load.
-    raw_timeline = s.get("timeline")
-    if not isinstance(raw_timeline, dict):
-        raw_timeline = s.get("timed") if isinstance(s.get("timed"), dict) else {}
-    timeline = dict(raw_timeline)
-    duration = max(100, min(3600000, _config_int(timeline.get("duration"), 5000)))
-    timeline["duration"] = duration
-    raw_frames = timeline.get("keyframes", timeline.get("frames"))
-    if not isinstance(raw_frames, (list, tuple)) or not raw_frames:
-        raw_frames = [
-            {"time": 0, "on": simple["on"], "brightness": simple["brightness"],
-             "color": simple["color"]},
-            {"time": duration, "on": simple["on"], "brightness": simple["brightness"],
-             "color": simple["color"]},
-        ]
-    frames = []
-    used_frame_ids = set()
-    for i, raw in enumerate(raw_frames):
-        frame = dict(raw) if isinstance(raw, dict) else {}
-        default_time = round(duration * i / max(1, len(raw_frames) - 1))
-        frame_id = str(frame.get("id") or f"{s['id']}:kf:{i}")
-        if frame_id in used_frame_ids:
-            frame_id = f"{frame_id}:{i}"
-        used_frame_ids.add(frame_id)
-        frame["id"] = frame_id
-        frame["time"] = max(0, min(duration, _config_int(frame.get("time"), default_time)))
-        frame["on"] = _config_bool(frame.get("on"), simple["on"])
-        frame["brightness"] = max(1, min(100, _config_int(frame.get("brightness"), simple["brightness"])))
-        frame["color"] = _normalize_color(frame.get("color") or simple["color"])
-        frames.append(frame)
-    frames.sort(key=lambda frame: frame["time"])
-    timeline["keyframes"] = frames
-    s["timeline"] = timeline
+    # Timed v3 : une liste ordonnée de steps. Les anciennes timelines ne sont
+    # volontairement pas converties : leur liste de steps repart vide.
+    raw_steps = s.get("steps")
+    steps = []
+    used_step_ids = set()
+    if isinstance(raw_steps, (list, tuple)):
+        for i, raw in enumerate(raw_steps):
+            step = dict(raw) if isinstance(raw, dict) else {}
+            step_id = str(step.get("id") or f"{s['id']}:step:{i}")
+            if step_id in used_step_ids:
+                step_id = f"{step_id}:{i}"
+            used_step_ids.add(step_id)
+            step["id"] = step_id
+            step["on"] = _config_bool(step.get("on"), preset["on"])
+            step["brightness"] = max(1, min(100, _config_int(
+                step.get("brightness"), preset["brightness"])))
+            step["color"] = _normalize_color(step.get("color") or preset["color"])
+            step["delay"] = max(STEP_DELAY_MIN_MS, min(
+                STEP_DELAY_MAX_MS,
+                _config_int(step.get("delay"), STEP_DELAY_MIN_MS)))
+            steps.append(step)
+    s["steps"] = steps
+    s.pop("timeline", None)
+    s.pop("timed", None)
 
     raw_playback = s.get("playback")
     playback = dict(raw_playback) if isinstance(raw_playback, dict) else {}
     playback["on_manual"] = playback.get("on_manual", "stop")
     legacy_repeat = _config_bool(playback.get("repeat"), False)
-    if playback.get("end_mode") not in ("hold", "repeat", "pingpong"):
-        playback["end_mode"] = "repeat" if legacy_repeat else "hold"
+    end_mode = playback.get("end_mode")
+    if end_mode == "pingpong":
+        end_mode = "hold"       # le nouveau modèle ne conserve que Hold/Repeat
+    if end_mode not in ("hold", "repeat"):
+        end_mode = "repeat" if legacy_repeat else "hold"
+    playback["end_mode"] = end_mode
     # Ancien champ conservé comme miroir pour les configs v1.
-    playback["repeat"] = playback["end_mode"] == "repeat"
+    playback["repeat"] = end_mode == "repeat"
     s["playback"] = playback
     s["version"] = max(version, SCENE_VERSION)
     return s
@@ -325,6 +325,7 @@ class CommandSuperseded(BulbError):
 
 
 _CALL_CANCEL_CHECK = contextvars.ContextVar("yeelume_call_cancel_check", default=None)
+_CALL_SEND_LOCK = contextvars.ContextVar("yeelume_call_send_lock", default=None)
 _CALL_BACKGROUND = contextvars.ContextVar("yeelume_call_background", default=False)
 
 
@@ -339,12 +340,20 @@ def call_background():
 
 
 @contextmanager
-def call_cancellation(check):
-    """Contexte worker : annule un appel si `check()` devient faux."""
+def call_cancellation(check, send_lock=None):
+    """Contexte worker : annulation et sérialisation courte du send.
+
+    ``send_lock`` n'est pris que autour du ``sendall`` dans :meth:`Bulb.call`.
+    L'attente du limiteur et de l'ACK reste hors verrou pour qu'une commande plus
+    récente puisse remplacer une ancienne. Le token est revérifié sous le verrou,
+    juste avant l'écriture, pour fermer la course stop/démarrage d'un flow.
+    """
     token = _CALL_CANCEL_CHECK.set(check)
+    lock_token = _CALL_SEND_LOCK.set(send_lock)
     try:
         yield
     finally:
+        _CALL_SEND_LOCK.reset(lock_token)
         _CALL_CANCEL_CHECK.reset(token)
 
 
@@ -618,14 +627,27 @@ class Bulb:
             except OSError:
                 pass
 
-    def call(self, method, params=None, timeout=None):
+    def call(self, method, params=None, timeout=None, trace=None):
         """Envoie une requête JSON-RPC et attend la réponse correspondante (par id).
 
         Le lock ne couvre que l'allocation de l'id et l'écriture socket : un
         worker peut ainsi attendre le limiter ou une réponse sans empêcher une
-        commande plus récente de le remplacer.
+        commande plus récente de le remplacer. ``trace`` est un callback optionnel
+        appelé dans le worker avec les événements out/in/error, sans Qt.
         """
         params = list(params) if params is not None else []
+
+        def emit_trace(direction, **fields):
+            if trace is None:
+                return
+            event = {"direction": direction, "host": self.host, "method": method}
+            event.update(fields)
+            try:
+                trace(event)
+            except Exception:
+                # Le diagnostic ne doit jamais modifier le comportement réseau.
+                pass
+
         last_err = None
         for attempt in (1, 2):
             with self._lock:
@@ -642,6 +664,7 @@ class Bulb:
                 # Chaque tentative passe par le limiter : un retry est un nouvel
                 # envoi et peut donc être remplacé comme n'importe quel autre.
                 cancel_check = _CALL_CANCEL_CHECK.get()
+                send_lock = _CALL_SEND_LOCK.get()
                 if _CALL_BACKGROUND.get():
                     allowed = self._rate_limiter.acquire(cancel_check, replace=False)
                 elif cancel_check is None:
@@ -649,21 +672,31 @@ class Bulb:
                 else:
                     allowed = self._rate_limiter.acquire(cancel_check)
                 # Revérifier après l'attente évite d'envoyer une vieille
-                # keyframe après un Stop ou une nouvelle Apply.
+                # commande après un Stop ou une nouvelle Apply.
                 if allowed is False or (cancel_check is not None and not cancel_check()):
                     raise BulbError(f"{self.host}: commande annulée")
-                with self._lock:
-                    if self._sock is not sock:
-                        raise OSError("socket changé pendant l'attente")
+                # Le verrou par lampe ne couvre que le guard + sendall, jamais
+                # le limiteur ni l'ACK. La seconde vérification sous verrou
+                # empêche un ancien stop d'être écrit après un flow plus récent.
+                with (send_lock or nullcontext()):
                     if cancel_check is not None and not cancel_check():
-                        raise BulbError(f"{self.host}: commande annulée")
-                    # Les écritures restent sérialisées pour ne pas entrelacer
-                    # deux trames JSON sur le socket persistant.
-                    sock.sendall(req)
-            except BulbError:
+                        raise CommandSuperseded(f"{self.host}: commande annulée")
+                    with self._lock:
+                        if self._sock is not sock:
+                            raise OSError("socket changé pendant l'attente")
+                        if cancel_check is not None and not cancel_check():
+                            raise CommandSuperseded(f"{self.host}: commande annulée")
+                        # Les écritures restent sérialisées pour ne pas entrelacer
+                        # deux trames JSON sur le socket persistant.
+                        sock.sendall(req)
+                emit_trace("out", id=rid, attempt=attempt,
+                           payload=json.loads(req.decode("utf-8")))
+            except BulbError as e:
+                emit_trace("error", id=rid, attempt=attempt, error=str(e))
                 self._pop_pending(rid)
                 raise
             except OSError as e:
+                emit_trace("error", id=rid, attempt=attempt, error=str(e))
                 self._pop_pending(rid)
                 last_err = e
                 if attempt == 2:
@@ -681,13 +714,19 @@ class Bulb:
             ok = ev.wait(timeout or self.timeout)
             self._pop_pending(rid)
             if not ok:
-                raise BulbError(f"{self.host}: timeout sur '{method}'")
+                error = f"{self.host}: timeout sur '{method}'"
+                emit_trace("error", id=rid, attempt=attempt, error=error)
+                raise BulbError(error)
             msg = holder.get("msg") or {}
+            emit_trace("in", id=rid, attempt=attempt, payload=msg)
             if "error" in msg:
                 err = msg["error"]
+                emit_trace("error", id=rid, attempt=attempt, error=err)
                 raise BulbError(f"{self.host}: {method} -> {err.get('message', err)}")
             return msg.get("result")
-        raise BulbError(f"{self.host}: échec ({last_err})")
+        error = f"{self.host}: échec ({last_err})"
+        emit_trace("error", attempt=attempt, error=error)
+        raise BulbError(error)
 
     # ---------- haut niveau ----------
 
@@ -742,11 +781,46 @@ class Bulb:
         return self.call("set_ct_abx", [k, effect, int(duration)])
 
     def flow(self, expression, count=0):
-        """Démarre un effet 'color flow'. expression ex: '1000, 2, 5700, 100, 1000, 2, 16711680, 100'"""
+        """Démarre un effet 'color flow' historique via start_cf.
+
+        Les nouveaux chemins full-state passent par :meth:`scene_flow` puis
+        :meth:`start_flow` en fallback ; cette méthode reste disponible pour les
+        appels explicitement legacy et les anciens harnais.
+        """
         return self.call("start_cf", [int(count), 0, expression])
+
+    def start_flow(self, expression, count=1, action=1):
+        """Fallback de set_scene cf : start_cf avec la même expression.
+
+        Contrairement à set_scene, start_cf n'allume pas une lampe éteinte ;
+        l'appelant doit donc garantir l'état ON avant de l'utiliser si nécessaire.
+        """
+        return self.call("start_cf", [int(count), int(action), str(expression)])
 
     def flow_stop(self):
         return self.call("stop_cf", [])
+
+    def scene_color(self, value, brightness, mode="rgb"):
+        """Applique couleur/CT et luminosité avec une seule requête set_scene.
+
+        set_scene allume la lampe si elle est éteinte. Les appelants doivent
+        donc réserver cette méthode aux steps ON, ou gérer explicitement l'OFF
+        avec un flow action=2 / set_power pour éviter un allumage parasite.
+        """
+        brightness = max(1, min(100, int(brightness)))
+        if mode == "ct":
+            params = ["ct", max(1700, min(6500, int(value))), brightness]
+        else:
+            params = ["color", int(value), brightness]
+        return self.call("set_scene", params)
+
+    def scene_flow(self, expression, count=1, action=1):
+        """Exécute un flow natif via set_scene (une transition par step).
+
+        L'expression suit le format Yeelight [duration, mode, value, brightness].
+        action=1 conserve l'état final, action=2 éteint après le flow.
+        """
+        return self.call("set_scene", ["cf", int(count), int(action), str(expression)])
 
     def delayoff(self, minutes):
         """Extinction auto après `minutes` (0 = annule). Prop 'delayoff' = minutes restantes."""

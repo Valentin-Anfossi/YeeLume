@@ -36,8 +36,9 @@ from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
 from yeelume import (Bulb, BulbError, CommandSuperseded, discover, load_config,
-                     save_config, SCENE_VERSION, call_cancellation, call_background,
-                     new_id, normalize_scene, reconcile_bulbs)
+                     save_config, SCENE_VERSION, STEP_DELAY_MIN_MS, STEP_DELAY_MAX_MS,
+                     call_cancellation, call_background, new_id, normalize_scene,
+                     reconcile_bulbs)
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 ICON_PNG = os.path.expanduser("~/.local/share/icons/yeelume.png")
@@ -60,17 +61,16 @@ TRANSLATIONS = {
         "no_scenes": "Aucune scene\nCrée-en une avec ＋",
         "scene_name_required": "Hé ! Il faut un nom pour la scene 🙂",
         "scene_target": "Cible", "scene_mode": "Mode", "scene_power": "Power",
-        "scene_color": "Couleur", "mode_simple": "Simple",
+        "scene_color": "Couleur", "mode_preset": "Preset",
         "mode_timed": "Timed", "mode_music": "Music",
         "scene_save": "Sauvegarder", "scene_apply": "Appliquer", "scene_stop": "Stop",
         "scene_active": "active", "scene_saved": "Scene « {name} » sauvegardée",
         "scene_applied": "Scene « {name} » appliquée", "scene_stopped": "Scene « {name} » arrêtée",
         "scene_no_target": "Aucune lampe joignable pour cette scene",
-        "scene_no_keyframes": "Ajoute au moins une keyframe à la timeline",
-        "timeline_duration": "Durée", "timeline_end": "Fin de timeline",
-        "end_hold": "Hold (garder)", "end_repeat": "Repeat", "end_pingpong": "Ping-pong",
-        "keyframes": "Keyframes", "add_keyframe": "＋ Keyframe", "remove_keyframe": "− Keyframe",
-        "keyframe_time": "Position", "keyframe_selected": "Keyframe sélectionnée",
+        "scene_no_steps": "Ajoute au moins une step",
+        "scene_end": "Fin", "end_hold": "Hold (garder)", "end_repeat": "Repeat",
+        "steps": "Steps", "step": "Step", "add_step": "＋ Step", "remove_step": "− Step",
+        "step_delay": "Delay", "no_steps": "Aucune step\nClique sur ＋ pour en ajouter une",
         "soon": "bientôt", "seconds": "s",
         "offline": "hors ligne", "on": "ON", "off": "OFF", "rename": "Renommer", "model": "modèle",
         "edit": "✎ Modifier", "delete": "Supprimer",
@@ -81,6 +81,7 @@ TRANSLATIONS = {
         "ok": "OK", "cancel": "Annuler",
         "about": "À propos", "made_by": "par Valentin Anfossi",
         "mode_ct": "Mode température (CT)", "mode_rgb": "Mode couleur (RGB/HSV)",
+        "color_mode": "Mode couleur",
         "flow_btn": "🌈 Flow", "auto_off": "Extinction auto", "minutes": "min",
         "delayoff_set": "{name} → extinction auto dans {m} min",
         "no_rooms": "Aucune room\nCrée-en une avec ＋", "bulbs_unit": "lampe(s)",
@@ -91,6 +92,19 @@ TRANSLATIONS = {
         "advanced": "Avancé", "effect": "Effet de transition", "duration": "Durée",
         "effect_smooth": "Smooth", "effect_sudden": "Sudden",
         "advanced_effect_hint": "Smooth interpole sur la durée ; Sudden est instantané et ignore la durée.",
+        "diagnostic": "Diagnostic",
+        "diagnostic_lamp": "Lampe",
+        "diagnostic_command": "Commande preset",
+        "diagnostic_method": "Méthode JSON-RPC",
+        "diagnostic_params": "Params (tableau JSON)",
+        "diagnostic_send": "▶ Tester",
+        "diagnostic_clear": "Effacer les logs",
+        "diagnostic_logs": "Échanges YeeLume ↔ lampe",
+        "diagnostic_hint": "Commande réelle envoyée à la lampe. Modifie la méthode et les params JSON pour tester ce que tu veux.",
+        "diagnostic_busy": "Test en cours…",
+        "diagnostic_started": "Diagnostic démarré",
+        "diagnostic_no_lamp": "Aucune lampe sélectionnable",
+        "diagnostic_empty": "Les requêtes et réponses apparaîtront ici.",
         "new_room_title": "Nouvelle room", "edit_room_title": "Modifier « {n} »",
         "room_name_ph": "Nom de la room (ex: Salon)", "emoji_label": "Emoji de la room :",
         "bulbs_in_room": "Lampes dans la room :",
@@ -142,17 +156,16 @@ TRANSLATIONS = {
         "no_scenes": "No scene\nCreate one with ＋",
         "scene_name_required": "Hey! A scene name is required 🙂",
         "scene_target": "Target", "scene_mode": "Mode", "scene_power": "Power",
-        "scene_color": "Color", "mode_simple": "Simple",
+        "scene_color": "Color", "mode_preset": "Preset",
         "mode_timed": "Timed", "mode_music": "Music",
         "scene_save": "Save", "scene_apply": "Apply", "scene_stop": "Stop",
         "scene_active": "active", "scene_saved": "Scene « {name} » saved",
         "scene_applied": "Scene « {name} » applied", "scene_stopped": "Scene « {name} » stopped",
         "scene_no_target": "No online light for this scene",
-        "scene_no_keyframes": "Add at least one keyframe to the timeline",
-        "timeline_duration": "Duration", "timeline_end": "Timeline end",
-        "end_hold": "Hold", "end_repeat": "Repeat", "end_pingpong": "Ping-pong",
-        "keyframes": "Keyframes", "add_keyframe": "＋ Keyframe", "remove_keyframe": "− Keyframe",
-        "keyframe_time": "Position", "keyframe_selected": "Selected keyframe",
+        "scene_no_steps": "Add at least one step",
+        "scene_end": "End", "end_hold": "Hold", "end_repeat": "Repeat",
+        "steps": "Steps", "step": "Step", "add_step": "＋ Step", "remove_step": "− Step",
+        "step_delay": "Delay", "no_steps": "No steps\nClick ＋ to add one",
         "soon": "soon", "seconds": "s",
         "offline": "offline", "on": "ON", "off": "OFF", "rename": "Rename", "model": "model",
         "edit": "✎ Edit", "delete": "Delete",
@@ -163,6 +176,7 @@ TRANSLATIONS = {
         "ok": "OK", "cancel": "Cancel",
         "about": "About", "made_by": "by Valentin Anfossi",
         "mode_ct": "Color temperature mode (CT)", "mode_rgb": "Color mode (RGB/HSV)",
+        "color_mode": "Color mode",
         "flow_btn": "🌈 Flow", "auto_off": "Auto-off", "minutes": "min",
         "delayoff_set": "{name} → auto-off in {m} min",
         "no_rooms": "No room\nCreate one with ＋", "bulbs_unit": "bulb(s)",
@@ -173,6 +187,19 @@ TRANSLATIONS = {
         "advanced": "Advanced", "effect": "Transition effect", "duration": "Duration",
         "effect_smooth": "Smooth", "effect_sudden": "Sudden",
         "advanced_effect_hint": "Smooth interpolates over the duration; Sudden is instant and ignores duration.",
+        "diagnostic": "Diagnostic",
+        "diagnostic_lamp": "Lamp",
+        "diagnostic_command": "Preset command",
+        "diagnostic_method": "JSON-RPC method",
+        "diagnostic_params": "Params (JSON array)",
+        "diagnostic_send": "▶ Test",
+        "diagnostic_clear": "Clear logs",
+        "diagnostic_logs": "YeeLume ↔ lamp exchange",
+        "diagnostic_hint": "Real command sent to the lamp. Edit the method and JSON params to test what you want.",
+        "diagnostic_busy": "Test running…",
+        "diagnostic_started": "Diagnostic started",
+        "diagnostic_no_lamp": "No selectable lamp",
+        "diagnostic_empty": "Requests and responses will appear here.",
         "new_room_title": "New room", "edit_room_title": "Edit « {n} »",
         "room_name_ph": "Room name (e.g. Living room)", "emoji_label": "Room emoji:",
         "bulbs_in_room": "Bulbs in room:",
@@ -321,6 +348,9 @@ class Backend(QObject):
     provApJoined = Signal(str)          # ip estimée de la lampe en mode AP
     provJoinDone = Signal(bool, str)
     quickColorsChanged = Signal("QVariantList")
+    # Diagnostic lampe : événements structurés consommés par le thread Qt.
+    diagnosticLog = Signal("QVariantMap")
+    diagnosticBusyChanged = Signal(bool)
 
     def __init__(self):
         super().__init__()
@@ -338,14 +368,20 @@ class Backend(QObject):
         self._manual_tokens = {}      # host -> dernière opération manuelle
         self._manual_generation = 0
         self._pending_commands = {}   # host -> clé anti-reclick + génération + deadline
-        self._timeline_stops = {}     # host -> Event qui réveille le coordinateur Timed
+        self._step_stops = {}     # host -> Event qui réveille le coordinateur Timed
+        self._scene_flow_active = {}  # host -> flow natif à arrêter avant une commande manuelle
+        self._scene_flow_locks = {}   # host -> lock stop/démarrage du flow natif
+        self._scene_flow_serial = 0
+        self._diagnostic_lock = threading.Lock()
+        self._diagnostic_busy = False
+        self._diagnostic_generation = 0
         self._load_from_config()
         # Timers UI : seuls endroits où l'on émet des signaux du modèle.
         self._ui_timer = QTimer(self)
         self._ui_timer.setInterval(UI_TICK_MS)
         self._ui_timer.timeout.connect(self._ui_tick)
         self._ui_timer.start()
-        # Les keyframes ont besoin d'une queue plus réactive que les snapshots
+        # Les steps Timed ont besoin d'une queue plus réactive que les snapshots
         # de config/props, sans augmenter la fréquence de ces derniers.
         self._notify_timer = QTimer(self)
         self._notify_timer.setInterval(25)
@@ -402,12 +438,12 @@ class Backend(QObject):
                 self._mark_offline(item[1])
             elif kind == "scene_runtime":
                 self.sceneRuntimeChanged.emit()
-            elif kind == "timeline_keyframe":
-                self._ui_timeline_keyframe(*item[1:])
-            elif kind == "timeline_finished":
+            elif kind == "scene_step":
+                self._ui_scene_step(*item[1:])
+            elif kind == "steps_finished":
                 _, host, scene_id, generation = item
-                # Une ancienne timeline qui se termine ne doit jamais arrêter
-                # la scene qui a remplacé entre-temps.
+                # Une ancienne exécution ne doit jamais arrêter la scene qui
+                # a remplacé entre-temps.
                 if self._scene_command_current(host, scene_id, generation):
                     self._clear_scene_owner(host)
             elif kind == "found":
@@ -418,10 +454,12 @@ class Backend(QObject):
                     self.model.row_changed(row)
             elif kind == "refresh_row":
                 self.model.row_changed(item[1])
-            elif kind == "refresh_row":
-                self.model.row_changed(item[1])
             elif kind == "quickcolors":
                 self.quickColorsChanged.emit(item[1])
+            elif kind == "diagnostic_log":
+                self.diagnosticLog.emit(item[1])
+            elif kind == "diagnostic_busy":
+                self.diagnosticBusyChanged.emit(item[1])
             elif kind == "aps":
                 self.provAps.emit(item[1])
             elif kind == "prov_log":
@@ -510,7 +548,8 @@ class Backend(QObject):
             return
         rec["bulb"] = None
         rec["snap"] = None
-        self._clear_scene_owner(rec["host"])
+        self._discard_scene_flow(rec["host"])
+        self._clear_scene_owner(rec["host"], schedule_flow_stop=False)
         self._invalidate_manual_command(rec["host"])
         self.model.row_changed(row)
         self.statusMessage.emit(self._tr("offline_msg", name=rec["name"], host=rec["host"]))
@@ -576,6 +615,262 @@ class Backend(QObject):
         if b is None:
             self._notify_q.put(("status", self._tr("offline_msg", name=rec["name"], host=rec["host"])))
         return rec, b
+
+    # ---------- état complet des commandes manuelles ----------
+
+    @staticmethod
+    def _is_unsupported_error(error):
+        """Erreurs qui autorisent un fallback, jamais quota/timeout/réseau."""
+        message = str(error).lower()
+        return any(marker in message for marker in (
+            "not supported", "unknown method", "method not found",
+            "invalid params", "invalid parameters"))
+
+    @staticmethod
+    def _is_cancellation_error(error):
+        message = str(error).lower()
+        return any(marker in message for marker in (
+            "commande annulée", "cancelled", "canceled"))
+
+    @staticmethod
+    def _rgb_value(value, default=0xFFFFFF):
+        try:
+            if isinstance(value, str):
+                text = value.strip()
+                # Les props Yeelight sont des chaînes décimales ("16711680"),
+                # tandis que les saisies UI utilisent #RRGGBB ou 0xRRGGBB.
+                prefixed = text.startswith("#") or text.lower().startswith("0x")
+                text = text.lstrip("#")
+                if text.lower().startswith("0x"):
+                    text = text[2:]
+                return int(text, 16 if prefixed else 10) & 0xFFFFFF
+            return int(value) & 0xFFFFFF
+        except (TypeError, ValueError):
+            return default
+
+    def _make_light_state(self, b, on=None, brightness=None, mode=None,
+                          ct=None, rgb=None):
+        """Construit un état complet sans écraser l'autre mode couleur.
+
+        Les props de la lampe conservent normalement le dernier RGB et le dernier
+        CT. Cela permet au toggle QML de changer de mode sans transformer la
+        couleur RGB en blanc calculé depuis le CT.
+        """
+        p = b.props
+        if isinstance(on, str):
+            on = on.lower() == "on"
+        if on is None:
+            on = p.get("power") == "on"
+        try:
+            brightness = int(_int_or(brightness, _int_or(p.get("bright"), 100)))
+        except (TypeError, ValueError):
+            brightness = 100
+        brightness = max(1, min(100, brightness))
+        if mode not in ("ct", "rgb"):
+            mode = "ct" if _int_or(p.get("color_mode"), 2) == 1 else "rgb"
+        ct = max(1700, min(6500, _int_or(ct, _int_or(p.get("ct"), 4000))))
+        rgb = self._rgb_value(p.get("rgb") if rgb is None else rgb)
+        return {"on": bool(on), "brightness": brightness, "mode": mode,
+                "ct": ct, "rgb": rgb}
+
+    def _light_flow_values(self, b, state):
+        """Retourne (mode flow, valeur flow, RGB à stocker localement)."""
+        if state["mode"] == "ct":
+            if str(b.props.get("model") or "").startswith("strip"):
+                r, g, bb = self._kelvin_to_rgb(state["ct"] + self.STRIP_CT_OFFSET_K)
+                value = (r << 16) | (g << 8) | bb
+                return 1, value, value       # les strips émulent le CT en RGB
+            return 2, state["ct"], state["rgb"]
+        return 1, state["rgb"], state["rgb"]
+
+    def _update_light_props(self, b, state):
+        """Applique de manière optimiste tout l'état affiché, pas seulement le slider."""
+        _, _, rgb_value = self._light_flow_values(b, state)
+        b.props.update({"power": "on" if state["on"] else "off",
+                        "bright": str(state["brightness"])})
+        if state["mode"] == "ct":
+            b.props.update({"ct": str(state["ct"]), "color_mode": "1"})
+            if str(b.props.get("model") or "").startswith("strip"):
+                b.props.update({"rgb": str(rgb_value)})
+        else:
+            b.props.update({"rgb": str(state["rgb"]), "color_mode": "2"})
+
+    def _legacy_light_state(self, b, state, effect, duration, current=None):
+        """Fallback full-state pour les firmwares sans flow ou pour le OFF.
+
+        set_scene cf allume une lampe OFF : on ne l'utilise donc pas pour un état
+        OFF. La séquence conserve l'ordre historique (couleur/luminosité puis
+        extinction) pour éviter un flash d'allumage.
+        """
+        def allowed():
+            return current is None or bool(current())
+
+        flow_mode, flow_value, _ = self._light_flow_values(b, state)
+
+        def color():
+            if not allowed():
+                return
+            if state["mode"] == "ct" and flow_mode == 2:
+                b.ct(flow_value, effect, duration)
+            else:
+                b.rgb(flow_value, effect=effect, duration=duration)
+
+        if state["on"]:
+            if allowed():
+                b.power(True, effect, duration)
+            if allowed():
+                b.bright(state["brightness"], effect, duration)
+            color()
+        else:
+            if allowed():
+                b.bright(state["brightness"], effect, duration)
+            color()
+            if allowed():
+                b.power(False, effect, duration)
+        return allowed()
+
+    def _flow_with_fallback(self, b, state, expression, action, was_on,
+                            effect, duration, current=None, count=1):
+        """Exécute set_scene cf, puis start_cf sur refus de méthode/params.
+
+        Retourne ``scene_flow``, ``start_flow`` ou ``legacy``. Les erreurs
+        quota/timeout/annulation sont propagées : elles ne doivent jamais
+        déclencher une seconde rafale de commandes. ``start_cf`` exige une lampe
+        ON ; pour un ON depuis OFF, le fallback allume d'abord explicitement la
+        lampe avant de démarrer le flow.
+        """
+        host = b.host
+        if action == 2 and not was_on:
+            return "legacy"       # ne jamais allumer puis éteindre une lampe OFF
+        scene_allowed = (host, "scene_flow") not in self._unsupported
+        start_allowed = (host, "start_flow") not in self._unsupported
+        if not scene_allowed and not start_allowed:
+            return "legacy"
+
+        def check_current():
+            if current is not None and not current():
+                raise CommandSuperseded()
+
+        if scene_allowed:
+            check_current()
+            try:
+                b.scene_flow(expression, count=count, action=action)
+                return "scene_flow"
+            except CommandSuperseded:
+                raise
+            except BulbError as e:
+                if not self._is_unsupported_error(e):
+                    raise
+                self._set_support(b, "scene_flow", False)
+
+        if not start_allowed:
+            return "legacy"
+        check_current()
+        if action in (0, 1) and not was_on:
+            # Cette requête est uniquement nécessaire dans le fallback : start_cf
+            # ne peut pas démarrer sur une lampe éteinte.
+            b.power(True, effect, duration)
+        check_current()
+        try:
+            b.start_flow(expression, count=count, action=action)
+            return "start_flow"
+        except CommandSuperseded:
+            raise
+        except BulbError as e:
+            if not self._is_unsupported_error(e):
+                raise
+            self._set_support(b, "start_flow", False)
+            return "legacy"
+
+    def _manual_light_command(self, b, state, was_on, effect, duration, current=None):
+        """Envoie l'état complet affiché par la light card."""
+        flow_mode, flow_value, _ = self._light_flow_values(b, state)
+
+        def stop_manual_flow(expected_serial=None):
+            self._stop_scene_flow_if_needed(
+                b, expected_serial=expected_serial, current=current,
+                sources=("manual",))
+
+        def legacy():
+            # set_power/set_bright/set_rgb ne remplacent pas un flow en cours.
+            stop_manual_flow()
+            return self._legacy_light_state(b, state, effect, duration, current)
+
+        if state["on"] and effect == "sudden":
+            # set_scene color/CT ne remplace pas non plus un ancien flow :
+            # arrêter le flow manuel avant cette commande directe.
+            stop_manual_flow()
+            if (b.host, "scene_color") not in self._unsupported:
+                try:
+                    b.scene_color(flow_value, state["brightness"],
+                                  mode="ct" if flow_mode == 2 else "rgb")
+                    return current is None or bool(current())
+                except CommandSuperseded:
+                    raise
+                except BulbError as e:
+                    if not self._is_unsupported_error(e):
+                        raise
+                    self._set_support(b, "scene_color", False)
+            return self._legacy_light_state(b, state, effect, duration, current)
+
+        if not state["on"] and (effect == "sudden" or not was_on):
+            return legacy()
+
+        flow_duration = max(50, int(duration))
+        expression = f"{flow_duration}, {flow_mode}, {flow_value}, {state['brightness']}"
+        # Le serial suit le flow pendant le limiteur/ACK ; Bulb.call prend le
+        # flow_lock uniquement autour du sendall et revérifie current() sous
+        # verrou, sans bloquer une commande plus récente pendant ces attentes.
+        serial = self._mark_scene_flow_active(b, None, flow_duration,
+                                              source="manual")
+        try:
+            method = self._flow_with_fallback(
+                b, state, expression, 1 if state["on"] else 2, was_on,
+                effect, duration, current=current)
+            if method == "legacy":
+                previous = self._restore_previous_scene_flow(b, serial)
+                if previous is not None:
+                    self._stop_scene_flow_if_needed(
+                        b, expected_serial=previous["serial"], current=current)
+            else:
+                self._set_scene_flow_expiry(b, serial, flow_duration)
+        except CommandSuperseded:
+            self._restore_previous_scene_flow(b, serial)
+            raise
+        except BulbError as e:
+            if self._is_cancellation_error(e):
+                self._restore_previous_scene_flow(b, serial)
+            else:
+                # Timeout/quota : le flow a pu partir, conserver une échéance
+                # conservative pour qu'une commande suivante puisse l'arrêter.
+                self._set_scene_flow_expiry(b, serial, flow_duration)
+            raise
+        except Exception:
+            self._set_scene_flow_expiry(b, serial, flow_duration)
+            raise
+
+        if method == "legacy":
+            return self._legacy_light_state(b, state, effect, duration, current)
+        return current is None or bool(current())
+
+    def _send_light_state(self, row, overrides, msg, reclick_key=None):
+        rec, b = self._row_bulb(row)
+        if not b:
+            return False
+        state = self._make_light_state(b, **overrides)
+        was_on = b.props.get("power") == "on"   # avant la mise à jour optimiste
+        effect = self._effect_setting()
+        duration = self._duration_setting()
+
+        def fn(current):
+            self._manual_light_command(b, state, was_on, effect, duration,
+                                       current=current)
+
+        def local(bulb):
+            self._update_light_props(bulb, state)
+
+        return self._send(row, fn, msg, local, reclick_key=reclick_key,
+                          with_current=True, flow_sources=("scene",))
 
     # ---------- émulation température pour les strips (RGB only) ----------
 
@@ -708,6 +1003,9 @@ class Backend(QObject):
             "power": p.get("power") == "on",
             "bright": _int_or(p.get("bright"), 100),
             "hex": display_hex(p),
+            # RGB brut distinct du hex d'affichage : en mode CT, hex est le
+            # blanc calculé et ne doit pas remplacer la dernière couleur choisie.
+            "rgbHex": f"#{self._rgb_value(p.get('rgb')):06X}",
             "ct": _int_or(p.get("ct"), 4000),
             "hue": _int_or(p.get("hue"), 0),
             "sat": _int_or(p.get("sat"), 100),
@@ -749,6 +1047,150 @@ class Backend(QObject):
             for b in found:
                 b.close()
         threading.Thread(target=work, daemon=True).start()
+
+    # ---------- diagnostic lampes ----------
+    def _diagnostic_post(self, event):
+        item = dict(event)
+        item.setdefault("timestamp", time.time())
+        self._notify_q.put(("diagnostic_log", item))
+
+    def _diagnostic_current(self, generation):
+        with self._diagnostic_lock:
+            return (self._diagnostic_busy and
+                    self._diagnostic_generation == generation)
+
+    def _diagnostic_emit(self, generation, event):
+        # Le lock couvre aussi le put pour qu'un événement tardif ne puisse pas
+        # passer après le done de ce diagnostic.
+        with self._diagnostic_lock:
+            if not (self._diagnostic_busy and
+                    self._diagnostic_generation == generation):
+                return
+            item = dict(event)
+            item["diagnostic_id"] = generation
+            item.setdefault("timestamp", time.time())
+            self._notify_q.put(("diagnostic_log", item))
+
+    def _diagnostic_finish(self, generation, method, ok, error=None):
+        with self._diagnostic_lock:
+            if generation != self._diagnostic_generation:
+                return
+            self._diagnostic_busy = False
+            self._diagnostic_generation += 1  # invalide les traces tardives
+            self._notify_q.put(("diagnostic_busy", False))
+            event = {"direction": "done", "method": method,
+                     "ok": bool(ok), "diagnostic_id": generation}
+            if error:
+                event["error"] = error
+            event["timestamp"] = time.time()
+            self._notify_q.put(("diagnostic_log", event))
+
+    @Slot(int, str, "QVariantList", result=bool)
+    def runDiagnostic(self, row, method, params):
+        """Exécute une requête JSON-RPC brute et trace ses échanges.
+
+        La méthode et les params sont volontairement libres pour diagnostiquer
+        les firmwares. L'appelant confirme par le bouton Test que la commande
+        réelle peut modifier la lampe.
+        """
+        method = str(method or "").strip()
+        if not method or len(method) > 128 or "\r" in method or "\n" in method:
+            self._diagnostic_post({"direction": "error", "method": method,
+                                   "error": "Méthode JSON-RPC invalide"})
+            return False
+        if not isinstance(params, (list, tuple)):
+            self._diagnostic_post({"direction": "error", "method": method,
+                                   "error": "Les params doivent être un tableau JSON"})
+            return False
+        params = list(params)
+        try:
+            encoded = json.dumps(params, ensure_ascii=False, allow_nan=False)
+            if len(encoded) > 65536:
+                raise ValueError("Params trop volumineux")
+        except (TypeError, ValueError) as e:
+            self._diagnostic_post({"direction": "error", "method": method,
+                                   "error": f"Params JSON invalides: {e}"})
+            return False
+
+        rec = self.model.row(row)
+        b = rec.get("bulb") if rec is not None else None
+        if rec is None or b is None or not getattr(b, "is_connected", False):
+            self._diagnostic_post({"direction": "error", "method": method,
+                                   "host": rec.get("host") if rec else "",
+                                   "error": "Lampe hors ligne ou inconnue"})
+            return False
+
+        with self._diagnostic_lock:
+            if self._diagnostic_busy:
+                busy = True
+            else:
+                busy = False
+                self._diagnostic_generation += 1
+                generation = self._diagnostic_generation
+                self._diagnostic_busy = True
+                self._notify_q.put(("diagnostic_busy", True))
+        if busy:
+            self._diagnostic_post({"direction": "error", "method": method,
+                                   "error": "Un diagnostic est déjà en cours"})
+            return False
+
+        host = rec["host"]
+        try:
+            # Le test est une action manuelle prioritaire : il ne doit pas être
+            # écrasé par une scene ou par un flow natif encore actif.
+            self._stop_scene_for_row(row)
+            self._invalidate_manual_command(host)
+            manual_generation = self._begin_manual_command(host)
+            ssdp = getattr(b, "ssdp", None)
+            ssdp = ssdp if isinstance(ssdp, dict) else {}
+            self._diagnostic_emit(generation, {
+                "direction": "local", "host": host, "method": method,
+                "params": params, "message": self._tr("diagnostic_started"),
+                "capabilities": {
+                    "model": b.props.get("model"),
+                    "fw_ver": b.props.get("fw_ver"),
+                    "support": ssdp.get("support") or b.props.get("support"),
+                },
+            })
+            self._pool.submit(self._run_diagnostic, b, host, manual_generation,
+                              generation, method, params)
+        except Exception as e:
+            self._diagnostic_finish(generation, method, False, str(e))
+            return False
+        return True
+
+    def _run_diagnostic(self, b, host, manual_generation, generation, method, params):
+        ok = False
+        error = None
+        trace_state = {"error": False}
+
+        def current():
+            return (self._diagnostic_current(generation) and
+                    self._manual_command_current(host, manual_generation))
+
+        def trace(event):
+            if event.get("direction") == "error":
+                trace_state["error"] = True
+            self._diagnostic_emit(generation, event)
+
+        try:
+            with self._flow_lock(host):
+                self._stop_scene_flow_if_needed(b, current=current)
+                if current():
+                    with call_cancellation(current, self._flow_lock(host)):
+                        b.call(method, params, trace=trace)
+            ok = current()
+            if not ok and error is None:
+                error = "Commande annulée ou remplacée"
+        except Exception as e:
+            error = str(e)
+            if not trace_state["error"]:
+                self._diagnostic_emit(generation, {
+                    "direction": "error", "host": host, "method": method,
+                    "error": error,
+                })
+        finally:
+            self._diagnostic_finish(generation, method, ok, error)
 
     # ---------- provisioning wizard (lampe reset, softAP) ----------
 
@@ -832,7 +1274,7 @@ class Backend(QObject):
 
     def _send(self, row, fn, msg, local, unsupported=None,
               source="manual", scene_id=None, generation=None, on_done=None,
-              reclick_key=None):
+              reclick_key=None, with_current=False, flow_sources=None):
         """Envoi optimiste, avec arbitrage et anti-reclick ciblé.
 
         Une commande manuelle portant ``reclick_key`` refuse seulement les
@@ -841,7 +1283,10 @@ class Backend(QObject):
         Les scenes portent leur propre token : un ancien worker ne peut plus
         écraser une valeur après Stop, changement manuel ou nouvel Apply.
         `on_done` est utilisé par le coordinateur Timed ; il ne doit jamais
-        émettre de signal Qt.
+        émettre de signal Qt. Avec `with_current`, `fn(current)` reçoit le token
+        d'arbitrage pour vérifier aussi les fallbacks entre deux requêtes.
+        `flow_sources` limite le stop préalable aux flows de ces sources ; les
+        commandes natives manuelles remplacent leur propre flow sans stop inutile.
         """
         rec, b = self._row_bulb(row)
         host = rec["host"] if rec is not None else None
@@ -891,8 +1336,17 @@ class Backend(QObject):
             try:
                 if not current():
                     return
-                with call_cancellation(current):
-                    fn()
+                with call_cancellation(current, self._flow_lock(host)):
+                    # Si une transition native de scene est encore active, elle
+                    # doit être arrêtée avant la nouvelle commande dans ce worker.
+                    self._stop_scene_flow_if_needed(b, current=current,
+                                                    sources=flow_sources)
+                    if not current():
+                        return
+                    if with_current:
+                        fn(current)
+                    else:
+                        fn()
                 ok = current()
                 if ok and msg:
                     self._notify_q.put(("status", msg))
@@ -926,108 +1380,159 @@ class Backend(QObject):
     def setPower(self, row, on):
         rec, b = self._row_bulb(row)
         if not b:
-            return
-        effect = self._effect_setting()
-        duration = self._duration_setting()
-        self._send(row, lambda: b.power(on, effect, duration),
-                   self._tr("power_on" if on else "power_off", name=rec["name"]),
-                   lambda b: b.props.update({"power": "on" if on else "off"}),
-                   reclick_key="power")
+            return False
+        return self._send_light_state(
+            row, {"on": bool(on)},
+            self._tr("power_on" if on else "power_off", name=rec["name"]),
+            reclick_key="power")
 
     @Slot(int)
     def togglePower(self, row):
         rec, b = self._row_bulb(row)
         if not b:
-            return
-        new = "off" if b.props.get("power") == "on" else "on"
-        self._send(row, lambda: b.toggle(), self._tr("toggle", name=rec["name"]),
-                   lambda b: b.props.update({"power": new}), reclick_key="power")
+            return False
+        new_on = b.props.get("power") != "on"
+        return self._send_light_state(
+            row, {"on": new_on}, self._tr("toggle", name=rec["name"]),
+            reclick_key="power")
 
     @Slot(int, int)
     def setBrightness(self, row, v):
         rec, b = self._row_bulb(row)
         if not b:
-            return
-        effect = self._effect_setting()
-        duration = self._duration_setting()
-        self._send(row, lambda: b.bright(v, effect, duration),
-                   self._tr("bright_set", name=rec["name"], v=v),
-                   lambda b: b.props.update({"bright": str(v)}))
+            return False
+        return self._send_light_state(
+            row, {"brightness": v},
+            self._tr("bright_set", name=rec["name"], v=v))
 
     @Slot(int, str)
     def setColor(self, row, hexstr):
         rec, b = self._row_bulb(row)
         if not b:
-            return
+            return False
         try:
-            val = int(hexstr.lstrip("#"), 16)
-        except ValueError:
-            return
-        effect = self._effect_setting()
-        duration = self._duration_setting()
-        # mise à jour locale immédiate : la pastille (hex) suit tout de suite,
-        # même si la notif de la lampe est incomplète ; revert si la commande échoue
-        self._send(row, lambda: b.rgb(val, effect=effect, duration=duration),
-                   self._tr("color_set", name=rec["name"], c=f"#{val:06X}"),
-                   lambda b: b.props.update({"rgb": str(val), "color_mode": "2"}))
+            val = int(hexstr.lstrip("#"), 16) & 0xFFFFFF
+        except (TypeError, ValueError):
+            return False
+        # La couleur choisie devient le mode actif ; le CT reste mémorisé pour
+        # un prochain toggle sans perdre cette valeur RGB.
+        return self._send_light_state(
+            row, {"mode": "rgb", "rgb": val},
+            self._tr("color_set", name=rec["name"], c=f"#{val:06X}"))
 
     @Slot(int, int)
     @Slot(int, int, int)
     def setCt(self, row, k, bright=None):
-        """Change le CT, avec éventuellement la luminosité de la light card.
-
-        Les appels à deux arguments (rooms, anciens harnais) gardent le comportement
-        CT seul. La light card passe la valeur actuelle de son slider brightness en
-        troisième argument, pour ne pas dépendre d'une propriété pas encore sync.
-        """
+        """Change le CT en envoyant aussi power et brightness affichés."""
         rec, b = self._row_bulb(row)
         if not b:
-            return
+            return False
+        overrides = {"mode": "ct", "ct": k}
         if bright is not None:
-            bright = max(1, min(100, int(bright)))
-        effect = self._effect_setting()
-        duration = self._duration_setting()
+            overrides["brightness"] = bright
         model = (b.props.get("model") or "")
         if model.startswith("strip"):
-            # les strips n'ont pas de mode blanc/CT : on émule par une couleur RGB
-            # (avec décalage +1000 K, sinon le strip paraît trop chaud vs les autres)
-            r, g, bb = self._kelvin_to_rgb(k + self.STRIP_CT_OFFSET_K)
+            r, g, bb = self._kelvin_to_rgb(
+                max(1700, min(6500, int(k))) + self.STRIP_CT_OFFSET_K)
             val = (r << 16) | (g << 8) | bb
-            ct_props = {"ct": str(k), "color_mode": "1", "rgb": str(val)}
             msg = self._tr("ct_emulated", name=rec["name"], k=k, c=f"{val:06X}")
-            def send_ct():
-                b.rgb(val, effect=effect, duration=duration)
         else:
-            ct_props = {"ct": str(k), "color_mode": "1"}
             msg = self._tr("ct_set", name=rec["name"], k=k)
-            def send_ct():
-                b.ct(k, effect, duration)
+        return self._send_light_state(row, overrides, msg)
 
-        def fn():
-            # Envoyer d'abord la luminosité demandée, puis le CT/RGB : les deux
-            # valeurs du slider sont ainsi appliquées lors d'un changement de CT.
-            if bright is not None:
-                b.bright(bright, effect, duration)
-            send_ct()
+    @Slot(int, bool, int, str, int, result=bool)
+    @Slot(int, bool, int, str, int, bool, result=bool)
+    def setLightState(self, row, on, brightness, mode, value, power_change=False):
+        """Slot unique de la light card : envoyer tout ce que l'UI affiche.
 
-        def local(b):
-            b.props.update(ct_props)
-            if bright is not None:
-                b.props.update({"bright": str(bright)})
-
-        # mise à jour locale immédiate : le slider température ne revient pas en
-        # arrière ; revert sur les anciennes valeurs si la commande échoue
-        self._send(row, fn, msg, local)
+        ``value`` est le Kelvin en mode ``ct`` et le RGB 0xRRGGBB en mode
+        ``rgb``. Les anciens slots ci-dessus restent utilisables par les rooms,
+        les boutons globaux et les harnais, et passent par le même sender.
+        ``power_change`` conserve l'anti-reclick du switch ON/OFF de la card.
+        """
+        rec, b = self._row_bulb(row)
+        if not b or mode not in ("ct", "rgb"):
+            return False
+        overrides = {"on": bool(on), "brightness": brightness, "mode": mode}
+        if mode == "ct":
+            overrides["ct"] = value
+            if str(b.props.get("model") or "").startswith("strip"):
+                k = max(1700, min(6500, int(value)))
+                r, g, bb = self._kelvin_to_rgb(k + self.STRIP_CT_OFFSET_K)
+                val = (r << 16) | (g << 8) | bb
+                msg = self._tr("ct_emulated", name=rec["name"], k=k,
+                               c=f"{val:06X}")
+            else:
+                msg = self._tr("ct_set", name=rec["name"], k=value)
+        else:
+            overrides["rgb"] = value
+            msg = self._tr("color_set", name=rec["name"],
+                           c=f"#{value & 0xFFFFFF:06X}")
+        if power_change:
+            msg = self._tr("power_on" if on else "power_off", name=rec["name"])
+        return self._send_light_state(
+            row, overrides, msg,
+            reclick_key="power" if power_change else None)
 
     @Slot(int, bool)
     def setFlow(self, row, on):
         rec, b = self._row_bulb(row)
         if not b:
-            return
-        self._send(row, lambda: b.flow(FLOW_DISCO) if on else b.flow_stop(),
-                   self._tr("flow_on" if on else "flow_off", name=rec["name"]),
-                   lambda b: b.props.update({"flowing": "1" if on else "0"}),
-                   unsupported="flow")
+            return False
+        was_on = b.props.get("power") == "on"
+        effect = self._effect_setting()
+        duration = self._duration_setting()
+
+        def fn(current):
+            if not on:
+                if current is not None and not current():
+                    return
+                with self._scene_lock:
+                    tracked = self._scene_flow_active.get(b.host) is not None
+                if tracked:
+                    self._stop_scene_flow_if_needed(b, current=current)
+                else:
+                    # Après un redémarrage de l'app, le flow peut être actif
+                    # sur la lampe sans être dans le tracker local.
+                    b.flow_stop()
+                return
+
+            # Flow est une commande spéciale continue : son expression disco
+            # remplace les valeurs couleur/luminosité de la card et le flow
+            # précédent sans coût de stop_cf supplémentaire.
+            serial = self._mark_scene_flow_active(b, None, 0,
+                                                  source="manual")
+            try:
+                method = self._flow_with_fallback(
+                    b, {}, FLOW_DISCO, 0, was_on, effect, duration,
+                    current=current, count=0)
+                if method != "legacy":
+                    self._set_scene_flow_continuous(b, serial)
+            except CommandSuperseded:
+                self._restore_previous_scene_flow(b, serial)
+                raise
+            except BulbError as e:
+                if self._is_cancellation_error(e):
+                    self._restore_previous_scene_flow(b, serial)
+                else:
+                    self._set_scene_flow_continuous(b, serial)
+                raise
+            except Exception:
+                self._set_scene_flow_continuous(b, serial)
+                raise
+            if method == "legacy":
+                self._restore_previous_scene_flow(b, serial)
+                raise BulbError(f"{b.host}: flow -> method not supported")
+
+        def local(bulb):
+            bulb.props.update({"flowing": "1" if on else "0"})
+            if on:
+                bulb.props.update({"power": "on"})
+
+        return self._send(row, fn,
+                          self._tr("flow_on" if on else "flow_off", name=rec["name"]),
+                          local, unsupported="flow", with_current=True,
+                          flow_sources=())
 
     @Slot(int, int)
     def setDelayoff(self, row, minutes):
@@ -1040,7 +1545,7 @@ class Backend(QObject):
         self._send(row, fn,
                    self._tr("delayoff_set", name=rec["name"], m=minutes),
                    lambda b: b.props.update({"delayoff": str(minutes)}),
-                   unsupported="delayoff")
+                   unsupported="delayoff", flow_sources=())
 
     @Slot()
     def allOn(self):
@@ -1182,14 +1687,14 @@ class Backend(QObject):
             name = f"{base} {suffix}"
             suffix += 1
         scenes.append({"id": new_id("scene"), "name": name,
-                       "version": SCENE_VERSION, "mode": "simple"})
+                       "version": SCENE_VERSION, "mode": "preset"})
         self._save_scenes(scenes)
         self._notify_q.put(("status", self._tr("scene_created", name=name)))
         return len(scenes) - 1
 
     @Slot(result=str)
-    def newKeyframeId(self):
-        return new_id("keyframe")
+    def newStepId(self):
+        return new_id("step")
 
     @Slot(int, str, result=bool)
     def renameScene(self, index, name):
@@ -1230,9 +1735,11 @@ class Backend(QObject):
             merged["name"] = name
             merged["id"] = existing["id"]
             merged["version"] = existing.get("version", SCENE_VERSION)
-            requested_mode = str(merged.get("mode") or existing.get("mode") or "simple")
-            if requested_mode not in ("simple", "timed", "music"):
-                requested_mode = existing.get("mode", "simple")
+            requested_mode = str(merged.get("mode") or existing.get("mode") or "preset")
+            if requested_mode == "simple":
+                requested_mode = "preset"
+            if requested_mode not in ("preset", "timed", "music"):
+                requested_mode = existing.get("mode", "preset")
             merged["mode"] = requested_mode
             scenes[i] = normalize_scene(merged, i, cfg.get("rooms", []), cfg.get("bulbs", []))
             self._save_scenes(scenes)
@@ -1325,20 +1832,173 @@ class Backend(QObject):
             return (self._scene_owners.get(host) == scene_id and
                     self._scene_tokens.get(host) == generation)
 
-    def _clear_scene_owner(self, host):
+    def _flow_lock(self, host):
+        with self._scene_lock:
+            lock = self._scene_flow_locks.get(host)
+            if lock is None:
+                lock = threading.RLock()
+                self._scene_flow_locks[host] = lock
+            return lock
+
+    def _mark_scene_flow_active(self, b, generation, duration_ms, source="scene"):
+        """Mémorise une transition native qui pourrait encore tourner.
+
+        ``source`` distingue les flows de scenes des flows manuals ; le serial
+        reste commun pour qu'un ancien stop ne puisse jamais tuer le flow suivant.
+        """
+        with self._scene_lock:
+            self._scene_flow_serial += 1
+            serial = self._scene_flow_serial
+            previous = self._scene_flow_active.get(b.host)
+            self._scene_flow_active[b.host] = {
+                "bulb": b,
+                "generation": generation,
+                "source": source,
+                "serial": serial,
+                "expires": None,       # fixé après l'ACK, pas pendant le limiter
+                "stop_scheduled": False,
+                # Une commande manuelle annulée avant envoi doit pouvoir
+                # restaurer le flow précédent au lieu de le laisser orphelin.
+                "previous": previous if source == "manual" else None,
+            }
+            return serial
+
+    def _set_scene_flow_expiry(self, b, serial, duration_ms):
+        with self._scene_lock:
+            state = self._scene_flow_active.get(b.host)
+            if state is not None and state["serial"] == serial:
+                state["expires"] = time.monotonic() + max(0.05, duration_ms / 1000.0)
+                state.pop("previous", None)  # le nouveau flow a pris le relais
+
+    def _set_scene_flow_continuous(self, b, serial):
+        """Conserve un flow sans échéance (Flow continu ou issue incertaine)."""
+        with self._scene_lock:
+            state = self._scene_flow_active.get(b.host)
+            if state is not None and state["serial"] == serial:
+                state["expires"] = None
+                state.pop("previous", None)
+
+    def _restore_previous_scene_flow(self, b, serial):
+        """Restaure le flow précédent si la réservation `serial` n'a pas abouti."""
+        with self._scene_lock:
+            state = self._scene_flow_active.get(b.host)
+            if state is None or state["serial"] != serial:
+                return None
+            previous = state.get("previous")
+            if (previous is not None and
+                    (previous["expires"] is None or
+                     time.monotonic() < previous["expires"])):
+                self._scene_flow_active[b.host] = previous
+            else:
+                self._scene_flow_active.pop(b.host, None)
+                previous = None
+            return previous
+
+    def _clear_scene_flow_active(self, b, serial):
+        with self._scene_lock:
+            state = self._scene_flow_active.get(b.host)
+            if state is not None and state["serial"] == serial:
+                self._scene_flow_active.pop(b.host, None)
+
+    def _discard_scene_flow(self, host):
+        with self._scene_lock:
+            self._scene_flow_active.pop(host, None)
+
+    def _invalidate_scene_flow(self, host, schedule):
+        """Programme l'arrêt d'un flow actif, sans I/O sur le thread UI."""
+        with self._scene_lock:
+            state = self._scene_flow_active.get(host)
+            if state is None:
+                return
+            if (state["expires"] is not None and
+                    time.monotonic() >= state["expires"]):
+                if self._scene_flow_active.get(host) is state:
+                    self._scene_flow_active.pop(host, None)
+                return
+            if not schedule or state.get("stop_scheduled"):
+                return
+            state["stop_scheduled"] = True
+        self._pool.submit(self._stop_scene_flow_worker, state)
+
+    def _stop_scene_flow_worker(self, state):
+        try:
+            self._stop_scene_flow_if_needed(state["bulb"],
+                                             expected_serial=state["serial"])
+        except CommandSuperseded:
+            pass                   # une commande plus récente réessaiera le stop
+        except BulbError as e:
+            self._notify_q.put(("status", str(e)))
+        finally:
+            with self._scene_lock:
+                current = self._scene_flow_active.get(state["bulb"].host)
+                if current is state:
+                    current["stop_scheduled"] = False
+
+    def _stop_scene_flow_if_needed(self, b, expected_serial=None, current=None,
+                                   sources=None):
+        # Sérialise le stop avec le démarrage d'un éventuel flow suivant sur
+        # cette lampe ; les autres lampes restent parallèles.
+        with self._flow_lock(b.host):
+            self._stop_scene_flow_if_needed_locked(b, expected_serial, current,
+                                                   sources)
+
+    def _stop_scene_flow_if_needed_locked(self, b, expected_serial=None, current=None,
+                                          sources=None):
+        """Arrête l'ancien flow avant fn(), dans le worker de la commande."""
+        with self._scene_lock:
+            # Un worker remplacé ne doit pas arrêter le flow de son successeur
+            # pendant qu'il attendait le verrou de la lampe.
+            if current is not None and not current():
+                return
+            state = self._scene_flow_active.get(b.host)
+            if state is None:
+                return
+            if sources is not None and state.get("source", "scene") not in sources:
+                return
+            # Un worker planifié pour E1 ne doit jamais arrêter E2, même si E2
+            # a pris le relais avant l'exécution de ce worker.
+            if expected_serial is not None and state["serial"] != expected_serial:
+                return
+            if (state["expires"] is not None and
+                    time.monotonic() >= state["expires"]):
+                if self._scene_flow_active.get(b.host) is state:
+                    self._scene_flow_active.pop(b.host, None)
+                return
+        # Ne pas garder _scene_lock pendant l'attente réseau. Le guard est
+        # revérifié par Bulb.call sous le send_lock, juste avant sendall.
+        def send_current():
+            if current is not None and not current():
+                return False
+            with self._scene_lock:
+                latest = self._scene_flow_active.get(b.host)
+                return (latest is state and
+                        (expected_serial is None or
+                         latest["serial"] == expected_serial))
+
+        if not send_current():
+            raise CommandSuperseded()
+        with call_cancellation(send_current, self._flow_lock(b.host)):
+            state["bulb"].flow_stop()
+        with self._scene_lock:
+            if self._scene_flow_active.get(b.host) is state:
+                self._scene_flow_active.pop(b.host, None)
+
+    def _clear_scene_owner(self, host, schedule_flow_stop=True):
         with self._scene_lock:
             owner = self._scene_owners.pop(host, None)
             self._scene_tokens.pop(host, None)
-            stop = self._timeline_stops.pop(host, None)
+            stop = self._step_stops.pop(host, None)
         if stop is not None:
-            stop.set()               # réveille immédiatement un sleep de timeline
+            stop.set()               # réveille immédiatement l'attente entre les steps
+        self._invalidate_scene_flow(host, schedule_flow_stop)
         if owner is not None:
             self._notify_scene_runtime()
 
     def _stop_scene_for_row(self, row):
         rec = self.model.row(row)
         if rec is not None:
-            self._clear_scene_owner(rec["host"])
+            # Le worker de la commande manuelle fera le stop juste avant son fn().
+            self._clear_scene_owner(rec["host"], schedule_flow_stop=False)
 
     @Slot(str, result=bool)
     def stopScene(self, scene_id):
@@ -1348,11 +2008,13 @@ class Backend(QObject):
             for host in hosts:
                 self._scene_owners.pop(host, None)
                 self._scene_tokens.pop(host, None)
-                stop = self._timeline_stops.pop(host, None)
+                stop = self._step_stops.pop(host, None)
                 if stop is not None:
                     stops.append(stop)
         for stop in stops:
             stop.set()
+        for host in hosts:
+            self._invalidate_scene_flow(host, True)
         if hosts:
             self._notify_scene_runtime()
             scene = next((s for s in self.scenes() if s.get("id") == scene_id), None)
@@ -1392,11 +2054,13 @@ class Backend(QObject):
         scene = next((s for s in self.scenes() if s.get("id") == scene_id), None)
         if scene is None:
             return False
-        mode = scene.get("mode", "simple")
-        if mode not in ("simple", "timed"):
+        mode = scene.get("mode", "preset")
+        if mode == "simple":
+            mode = "preset"
+        if mode not in ("preset", "timed"):
             return False
-        if mode == "timed" and not scene.get("timeline", {}).get("keyframes"):
-            self._notify_q.put(("status", self._tr("scene_no_keyframes")))
+        if mode == "timed" and not scene.get("steps"):
+            self._notify_q.put(("status", self._tr("scene_no_steps")))
             return False
         rows = []
         for row in self._target_rows(scene.get("target", {})):
@@ -1407,51 +2071,58 @@ class Backend(QObject):
             self._notify_q.put(("status", self._tr("scene_no_target")))
             return False
 
-        timeline_stops = {}
+        step_stops = {}
         old_stops = []
         with self._scene_lock:
             self._scene_generation += 1
             generation = self._scene_generation
             for row in rows:
                 host = self.model.row(row)["host"]
+                # Le premier worker de la nouvelle scene arrêtera l'ancien flow
+                # avant d'envoyer sa propre commande.
+                self._invalidate_scene_flow(host, False)
                 # Une nouvelle scene invalide aussi les anciennes opérations
                 # manuelles, y compris leurs éventuelles requêtes suivantes.
                 self._manual_tokens.pop(host, None)
                 self._clear_pending_command(host)
                 # Remplacer le owner invalide aussi les workers de l'ancienne scene.
-                old_stop = self._timeline_stops.pop(host, None)
+                old_stop = self._step_stops.pop(host, None)
                 if old_stop is not None:
                     old_stops.append(old_stop)
                 self._scene_owners[host] = scene_id
                 self._scene_tokens[host] = generation
                 if mode == "timed":
                     stop = threading.Event()
-                    self._timeline_stops[host] = stop
-                    timeline_stops[host] = stop
+                    self._step_stops[host] = stop
+                    step_stops[host] = stop
         for stop in old_stops:
             stop.set()
         self._notify_scene_runtime()
         scene = copy.deepcopy(scene)       # snapshot immutable pour les coordinateurs
-        if mode == "simple":
+        if mode == "preset":
             for row in rows:
-                self._send_simple_scene(row, scene, generation)
+                # Preset et Timed partagent le même full-state natif ; seul le
+                # coordinateur de delays diffère entre les deux modes.
+                self._send_scene_state(row, scene, generation,
+                                       use_native_flow=True)
         else:
             for row in rows:
                 host = self.model.row(row)["host"]
                 threading.Thread(
-                    target=self._run_timeline,
-                    args=(host, scene, generation, timeline_stops[host]),
-                    name=f"yeelume-timeline-{scene_id}-{host}", daemon=True).start()
+                    target=self._run_steps,
+                    args=(host, scene, generation, step_stops[host]),
+                    name=f"yeelume-steps-{scene_id}-{host}", daemon=True).start()
         self._notify_q.put(("status", self._tr("scene_applied", name=scene.get("name", scene_id))))
         return True
 
-    def _send_simple_scene(self, row, scene, generation, state=None,
+    def _send_scene_state(self, row, scene, generation, state=None,
                            transition=None, bright_transition=None, effect=None,
-                           on_done=None):
-        """Envoie un état Simple ou une keyframe Timed sur une lampe.
+                           on_done=None, use_native_flow=False):
+        """Envoie un état Preset ou une step Timed sur une lampe.
 
-        Simple utilise les préférences Advanced. Timed fournit ses transitions
-        calculées explicitement ; seul l'effet y est hérité des préférences.
+        Les steps Timed peuvent utiliser une commande native set_scene/flow ;
+        les firmwares sans support et les OFF à risque de flash gardent les
+        commandes séparées. Les préférences Advanced restent utilisées.
         """
         rec, b = self._row_bulb(row)
         if not b:
@@ -1463,11 +2134,14 @@ class Backend(QObject):
             return
         host = rec["host"]
         scene_id = scene["id"]
-        simple = state if state is not None else scene.get("simple", {})
-        on = bool(simple.get("on", True))
-        brightness = max(1, min(100, int(simple.get("brightness", 100))))
-        color = simple.get("color") or {"mode": "rgb", "value": "#FFFFFF"}
+        values = state if state is not None else scene.get("preset", {})
+        on = bool(values.get("on", True))
+        brightness = max(1, min(100, int(values.get("brightness", 100))))
+        color = values.get("color") or {"mode": "rgb", "value": "#FFFFFF"}
         model = b.props.get("model") or ""
+        # Capture avant l'optimistic local : start_cf ne peut pas démarrer sur
+        # une lampe OFF et le OFF natif doit savoir si la lampe était allumée.
+        was_on = b.props.get("power") == "on"
         effect = self._effect_setting() if effect is None else effect
         if effect not in SUPPORTED_EFFECTS:
             effect = "smooth"
@@ -1490,7 +2164,7 @@ class Backend(QObject):
         def current():
             return self._scene_command_current(host, scene_id, generation)
 
-        def fn():
+        def legacy_fn():
             if on and current():
                 b.power(True, effect, transition)
             if current():
@@ -1502,6 +2176,93 @@ class Backend(QObject):
                 b.rgb(rgb_value, effect=effect, duration=transition)
             if not on and current():
                 b.power(False, effect, transition)
+
+        def is_unsupported(error):
+            message = str(error).lower()
+            return any(marker in message for marker in (
+                "not supported", "unknown method", "method not found",
+                "invalid params", "invalid parameters"))
+
+        def is_cancellation(error):
+            message = str(error).lower()
+            return any(marker in message for marker in (
+                "commande annulée", "cancelled", "canceled"))
+
+        # set_scene allume automatiquement une lampe OFF. Pour une step OFF,
+        # on ne l'utilise que si la lampe est connue ON et en smooth : action=2
+        # éteint après la transition. OFF déjà éteint ou sudden garde legacy_fn().
+        native = (use_native_flow and
+                  (on or (effect != "sudden" and was_on)) and
+                  ((host, "scene_flow") not in self._unsupported or
+                   (host, "start_flow") not in self._unsupported))
+        flow_action = 1 if on else 2
+        flow_mode = 2 if ct_value is not None and not model.startswith("strip") else 1
+        flow_value = ct_value if flow_mode == 2 else rgb_value
+        flow_duration = max(50, int(max(transition, bright_transition)))
+        flow_expression = f"{flow_duration}, {flow_mode}, {flow_value}, {brightness}"
+
+        def fn():
+            if not native:
+                legacy_fn()
+                return
+
+            if effect == "sudden":
+                # Pas de flow persistant en sudden : set_scene applique la
+                # couleur et la luminosité directement, et allume si nécessaire.
+                fallback = False
+                with self._flow_lock(host):
+                    if (host, "scene_color") in self._unsupported:
+                        fallback = True       # ne pas retenter un refus connu
+                    else:
+                        try:
+                            b.scene_color(flow_value, brightness,
+                                          mode="ct" if flow_mode == 2 else "rgb")
+                        except BulbError as e:
+                            if not is_unsupported(e):
+                                raise
+                            self._set_support(b, "scene_color", False)
+                            fallback = True
+                if fallback:
+                    legacy_fn()
+                return
+
+            fallback = False
+            with self._flow_lock(host):
+                serial = self._mark_scene_flow_active(b, generation, flow_duration)
+                try:
+                    # Une seule requête pour la transition couleur/CT + brightness.
+                    # Le helper tente start_cf uniquement si set_scene est refusé.
+                    method = self._flow_with_fallback(
+                        b, {"on": on, "brightness": brightness},
+                        flow_expression, flow_action, was_on,
+                        effect, transition, current=current)
+                    if method == "legacy":
+                        self._clear_scene_flow_active(b, serial)
+                        fallback = True
+                    else:
+                        # Le delay local commence après l'ACK, comme pour les
+                        # autres steps, quel que soit la méthode qui a réussi.
+                        self._set_scene_flow_expiry(b, serial, flow_duration)
+                except CommandSuperseded:
+                    self._clear_scene_flow_active(b, serial)
+                    raise
+                except BulbError as e:
+                    if not is_unsupported(e):
+                        # Notamment quota/timeouts : ne pas multiplier les requêtes
+                        # avec un fallback immédiat. Une annulation avant envoi,
+                        # en revanche, ne laisse aucun flow à arrêter.
+                        if is_cancellation(e):
+                            self._clear_scene_flow_active(b, serial)
+                        else:
+                            self._set_scene_flow_expiry(b, serial, flow_duration)
+                        raise
+                    self._clear_scene_flow_active(b, serial)
+                    fallback = True
+                except Exception:
+                    self._set_scene_flow_expiry(b, serial, flow_duration)
+                    raise
+            if fallback:
+                legacy_fn()
 
         def local(bulb):
             bulb.props.update({"power": "on" if on else "off", "bright": str(brightness)})
@@ -1515,9 +2276,9 @@ class Backend(QObject):
         self._send(row, fn, "", local, source="scene",
                    scene_id=scene_id, generation=generation, on_done=on_done)
 
-    def _ui_timeline_keyframe(self, host, scene_id, generation, scene, frame,
-                              transition, done_event, result):
-        """Point d'entrée main-thread pour une keyframe déposée par un coordinateur."""
+    def _ui_scene_step(self, host, scene_id, generation, scene, step,
+                       done_event, result):
+        """Exécute une step sur le thread principal, sans I/O dans ce thread."""
         def finish(ok):
             result["ok"] = bool(ok)       # pas de signal Qt depuis le worker
             done_event.set()
@@ -1529,102 +2290,58 @@ class Backend(QObject):
         if row < 0:
             finish(False)
             return
-        self._send_simple_scene(row, scene, generation, state=frame,
-                                transition=transition, bright_transition=transition,
-                                on_done=finish)
+        self._send_scene_state(row, scene, generation, state=step, on_done=finish,
+                               use_native_flow=True)
 
     @staticmethod
-    def _timeline_events(timeline, end_mode):
-        """Retourne (events, durée du cycle), events = [(offset_ms, keyframe)].
+    def _step_delay_ms(step):
+        try:
+            value = int(step.get("delay", STEP_DELAY_MIN_MS))
+        except (TypeError, ValueError):
+            value = STEP_DELAY_MIN_MS
+        return max(STEP_DELAY_MIN_MS, min(STEP_DELAY_MAX_MS, value))
 
-        Hold joue une fois. Repeat boucle en avant. Pingpong construit la passe
-        retour en miroir, sans dupliquer les keyframes aux deux extrémités.
-        """
-        duration = max(100, int(timeline.get("duration", 5000)))
-        frames = sorted((f for f in timeline.get("keyframes", []) if isinstance(f, dict)),
-                        key=lambda f: int(f.get("time", 0)))
-        if not frames:
-            return [], duration
-        if end_mode == "repeat":
-            # L'endpoint reste joué : au cycle suivant, la première keyframe
-            # prend le relais au même instant, après l'accusé de l'endpoint.
-            return [(int(f.get("time", 0)), f) for f in frames], duration
-        if end_mode == "pingpong":
-            cycle_duration = duration * 2
-            by_offset = {}
-            for frame in frames:
-                by_offset[int(frame.get("time", 0))] = frame
-            for frame in reversed(frames):
-                offset = cycle_duration - int(frame.get("time", 0))
-                if offset >= cycle_duration:       # 0 de la passe retour = 0 du cycle suivant
-                    continue
-                by_offset.setdefault(offset, frame)  # l'aller gagne au point de rebroussement
-            return sorted(by_offset.items()), cycle_duration
-        return [(int(f.get("time", 0)), f) for f in frames], duration
-
-    def _run_timeline(self, host, scene, generation, stop):
-        """Coordinateur daemon : sleep/queue seulement, jamais d'I/O ni de signal Qt.
-
-        Les commandes sont exécutées par `_ui_timeline_keyframe()` sur le thread
-        principal, puis dans le pool réseau. On attend chaque accusé pour préserver
-        l'ordre des keyframes sans monopoliser le pool pendant les sleeps.
-        """
+    def _run_steps(self, host, scene, generation, stop):
+        """Exécute les steps puis attend leur delay, sans I/O dans ce thread."""
         scene_id = scene["id"]
 
         def current():
             return (not stop.is_set() and
                     self._scene_command_current(host, scene_id, generation))
 
-        def wait_until(target):
-            while current():
-                remaining = target - time.monotonic()
-                if remaining <= 0:
-                    return True
-                if stop.wait(min(0.1, remaining)):
+        def execute(step):
+            done_event = threading.Event()
+            result = {}
+            self._notify_q.put(("scene_step", host, scene_id, generation,
+                                scene, step, done_event, result))
+            while not done_event.wait(0.05):
+                if not current():
                     return False
-            return False
+            return bool(result.get("ok", False))
 
         try:
-            end_mode = scene.get("playback", {}).get("end_mode", "hold")
-            if end_mode not in ("hold", "repeat", "pingpong"):
-                end_mode = "hold"
-            events, cycle_ms = self._timeline_events(scene.get("timeline", {}), end_mode)
-            if not events:
+            steps = [step for step in scene.get("steps", [])
+                     if isinstance(step, dict)]
+            if not steps:
                 return
-            duration = max(100, int(scene.get("timeline", {}).get("duration", 5000)))
-            started = time.monotonic()
-            cycle = 0
+            end_mode = scene.get("playback", {}).get("end_mode", "hold")
+            if end_mode not in ("hold", "repeat"):
+                end_mode = "hold"
             while current():
-                for i, (offset, frame) in enumerate(events):
-                    target = started + (cycle * cycle_ms + offset) / 1000.0
-                    if not wait_until(target):
+                for step in steps:
+                    if not current() or not execute(step):
                         return
-                    if i + 1 < len(events):
-                        next_offset = events[i + 1][0]
-                    elif end_mode == "hold":
-                        next_offset = duration
-                    else:
-                        next_offset = cycle_ms + events[0][0]
-                    transition = max(1, int(next_offset - offset))
-                    done_event = threading.Event()
-                    result = {}
-                    self._notify_q.put(("timeline_keyframe", host, scene_id, generation,
-                                        scene, frame, transition, done_event, result))
-                    while not done_event.wait(0.05):
-                        if not current():
-                            return
-                    if not result.get("ok", False):
+                    # Le delay commence après les ACK de la step, y compris
+                    # après la dernière avant de terminer ou de répéter.
+                    if stop.wait(self._step_delay_ms(step) / 1000.0):
                         return
-                if end_mode == "hold":
-                    # La durée totale est respectée même si la dernière keyframe
-                    # est avant la fin ; le dernier état reste ensuite sur la lampe.
-                    if not wait_until(started + duration / 1000.0):
+                    if not current():
                         return
+                if end_mode != "repeat":
                     return
-                cycle += 1
         finally:
             # Le handler main-thread vérifie le token avant de clear l'owner.
-            self._notify_q.put(("timeline_finished", host, scene_id, generation))
+            self._notify_q.put(("steps_finished", host, scene_id, generation))
 
     # ---------- quick colors (persistées en config) ----------
 

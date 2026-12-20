@@ -16,6 +16,10 @@ ApplicationWindow {
     property var info: ({})
     property string status: ""
     property string pendingHex: "#FFFFFF"
+    property string lightRgbHex: "#FFFFFF"  // dernier RGB, même quand le CT est affiché
+    property string lightMode: "ct"         // "ct" par défaut | "rgb"
+    property int _infoRow: -1
+    property bool _colorEditing: false
     property bool _syncing: false
     property int langVersion: 0
     property int onlineCount: 0   // lampes actuellement en ligne
@@ -68,6 +72,7 @@ ApplicationWindow {
                 backendRow: i,
                 name: info.name,
                 host: info.host,
+                label: info.name + " · " + info.host,
                 online: info.online,
                 pending: info.pending === true,
                 power: info.power,
@@ -85,6 +90,8 @@ ApplicationWindow {
         offline.sort(function(a, b) { return root.compareBulbItems(a, b) })
         root.onlineCount = online.length
         root.bulbList = online.concat(offline)
+        if (root.diagnosticRow < 0 || root.diagnosticRow >= n)
+            root.diagnosticRow = root.bulbList.length ? root.bulbList[0].backendRow : -1
         // Si la sélection courante est offline, prendre la première lampe de la
         // vue triée (et non la première ligne du modèle backend).
         const first = online.length ? online[0].backendRow : -1
@@ -95,6 +102,79 @@ ApplicationWindow {
 
     // tr(key): binding dépend de langVersion pour se réévaluer au changement de langue
     function tr(key) { return (root.langVersion, backend ? backend.t(key) : key) }
+
+    function applyDiagnosticPreset(index) {
+        if (index < 0 || index >= root.diagnosticPresets.length) return
+        const preset = root.diagnosticPresets[index]
+        root.diagnosticCommandIndex = index
+        root.diagnosticMethod = preset.method
+        root.diagnosticParamsText = JSON.stringify(preset.params)
+    }
+
+    function diagnosticJson(value) {
+        if (value === undefined || value === null) return ""
+        if (typeof value === "string") return value
+        try { return JSON.stringify(value) } catch (e) { return String(value) }
+    }
+
+    function addDiagnosticLog(event) {
+        const item = Object.assign({}, event)
+        if (!item.timestamp) item.timestamp = new Date().getTime() / 1000
+        const logs = root.diagnosticLogs.slice()
+        logs.push(item)
+        if (logs.length > 300) logs.splice(0, logs.length - 300)
+        root.diagnosticLogs = logs
+    }
+
+    function diagnosticTime(seconds) {
+        const date = new Date(seconds * 1000)
+        const pad = (value) => String(value).padStart(2, "0")
+        return pad(date.getHours()) + ":" + pad(date.getMinutes()) + ":" + pad(date.getSeconds())
+    }
+
+    function formatDiagnosticLog(event) {
+        const stamp = event.timestamp ? diagnosticTime(event.timestamp) : ""
+        const direction = event.direction || "local"
+        if (direction === "out" || direction === "in") {
+            const arrow = direction === "out" ? "→ YeeLume → lampe" : "← lampe → YeeLume"
+            const payload = event.payload !== undefined ? event.payload
+                    : {method: event.method, params: event.params}
+            return stamp + " " + arrow + " " + diagnosticJson(payload)
+        }
+        if (direction === "error")
+            return stamp + " ✗ " + (event.method || "diagnostic") + " " + diagnosticJson(event.error)
+        if (direction === "done")
+            return stamp + (event.ok ? " ✓ " : " ✗ ") + (event.method || "diagnostic") +
+                    (event.error ? " " + diagnosticJson(event.error) : "")
+        let text = stamp + " • " + (event.message || event.method || "local")
+        if (event.capabilities) text += "\n" + diagnosticJson(event.capabilities)
+        if (event.params !== undefined) text += "\nparams: " + diagnosticJson(event.params)
+        return text
+    }
+
+    function diagnosticLogColor(event) {
+        if (event.direction === "out") return "#7aa2f7"
+        if (event.direction === "in") return "#7ee2a8"
+        if (event.direction === "error") return "#e06060"
+        if (event.direction === "done") return event.ok ? "#7ee2a8" : "#e06060"
+        return "#e0a060"
+    }
+
+    function runDiagnostic() {
+        if (!backend || root.diagnosticBusy || root.diagnosticRow < 0) return false
+        let params
+        try {
+            params = JSON.parse(root.diagnosticParamsText)
+            if (!Array.isArray(params)) throw new Error("Les params doivent être un tableau JSON")
+        } catch (e) {
+            root.addDiagnosticLog({direction: "error", method: root.diagnosticMethod,
+                                   error: String(e)})
+            return false
+        }
+        const ok = backend.runDiagnostic(root.diagnosticRow, root.diagnosticMethod, params)
+        if (ok) root.diagnosticBusy = true
+        return ok
+    }
 
     property string tab: "bulbs"          // "bulbs" | "rooms"
     property int roomIndex: -1
@@ -107,8 +187,32 @@ ApplicationWindow {
 
     // mode settings
     property bool settingsMode: false
-    property var settingsCategories: ["general", "advanced", "about"]
+    property var settingsCategories: ["general", "advanced", "diagnostic", "about"]
     property int settingsCatIndex: 0
+
+    // Diagnostic lampe : presets + méthode/params JSON librement éditables.
+    property int diagnosticRow: -1
+    property int diagnosticCommandIndex: 0
+    property string diagnosticMethod: "get_prop"
+    property string diagnosticParamsText: '["power", "bright", "color_mode", "ct", "rgb", "model", "fw_ver", "flowing", "support"]'
+    property var diagnosticLogs: []
+    property bool diagnosticBusy: false
+    property var diagnosticPresets: [
+        {label: "get_prop", method: "get_prop", params: ["power", "bright", "color_mode", "ct", "rgb", "model", "fw_ver", "flowing", "support"]},
+        {label: "set_power ON", method: "set_power", params: ["on", "smooth", 400]},
+        {label: "set_power OFF", method: "set_power", params: ["off", "smooth", 400]},
+        {label: "toggle", method: "toggle", params: []},
+        {label: "set_bright 80%", method: "set_bright", params: [80, "smooth", 400]},
+        {label: "set_rgb rouge", method: "set_rgb", params: [16711680, "smooth", 400]},
+        {label: "set_ct_abx 4000K", method: "set_ct_abx", params: [4000, "smooth", 400]},
+        {label: "set_scene color", method: "set_scene", params: ["color", 16711680, 80]},
+        {label: "set_scene ct", method: "set_scene", params: ["ct", 4000, 80]},
+        {label: "set_scene cf RGB", method: "set_scene", params: ["cf", 1, 1, "400, 1, 16711680, 80"]},
+        {label: "set_scene cf CT", method: "set_scene", params: ["cf", 1, 1, "400, 2, 4000, 80"]},
+        {label: "set_scene cf OFF", method: "set_scene", params: ["cf", 1, 2, "400, 1, 16711680, 80"]},
+        {label: "start_cf", method: "start_cf", params: [1, 1, "400, 1, 16711680, 80"]},
+        {label: "stop_cf", method: "stop_cf", params: []}
+    ]
 
     // Scene manager : settingsMode masque la navigation normale, ce flag
     // sélectionne la liste et le panneau de scenes à la place de Settings.
@@ -124,8 +228,8 @@ ApplicationWindow {
     property bool sceneSyncing: false
     property var activeSceneIds: []
     property color sceneWheelColor: "#FFFFFF"
-    property var sceneEditState: ({})   // simple ou keyframe sélectionnée (copie de travail)
-    property int sceneKeyframeIndex: 0
+    property var sceneEditState: ({})   // valeurs du Preset (copie de travail)
+    property var sceneOpenSteps: ({})   // id de step -> dépliée ou non
 
     function updateRoomWheel() {
         const r = root.currentRoom()
@@ -165,16 +269,59 @@ ApplicationWindow {
         return ("#" + to2(r) + to2(g) + to2(b)).toUpperCase()
     }
 
+    function updateLightWheel() {
+        if (typeof wheel === "undefined") return
+        wheel.centerColor = root.info.power
+                ? (root.lightMode === "ct" ? root.info.hex : root.pendingHex)
+                : "#555566"
+    }
+
+    function sendLightState() {
+        return root.sendLightStateWithPower(false)
+    }
+
+    function sendLightStateWithPower(powerChange) {
+        if (!backend || root._syncing || root.current < 0 ||
+                root.current >= backend.bulbsModel.rowCount()) return false
+        const value = root.lightMode === "ct"
+                ? Math.round(ctSlider.value)
+                : parseInt(root.pendingHex.replace("#", ""), 16)
+        if (!isFinite(value)) return false
+        return backend.setLightState(root.current, powerSwitch.checked,
+                                     Math.round(brightSlider.value),
+                                     root.lightMode, value, powerChange === true)
+    }
+
+    function setLightMode(mode) {
+        if (mode !== "ct" && mode !== "rgb") return
+        const changed = root.lightMode !== mode
+        root.lightMode = mode
+        if (mode === "rgb") root.pendingHex = root.lightRgbHex
+        root.updateLightWheel()
+        // Le toggle applique aussi le mode choisi ; les prochains sliders
+        // réutiliseront exactement ce mode et les deux valeurs affichées.
+        if (changed) root.sendLightState()
+    }
+
     function refreshInfo() {
         if (!backend || root.current < 0 || root.current >= backend.bulbsModel.rowCount()) return
+        const rowChanged = root._infoRow !== root.current
+        root._infoRow = root.current
         root._syncing = true
         root.info = backend.bulbInfo(root.current)
+        // Une nouvelle card repart en température. Pendant un drag couleur, ne
+        // jamais remplacer pendingHex par une ancienne notification de la lampe.
+        if (rowChanged) root.lightMode = "ct"
+        if (rowChanged || (!root._colorEditing && !colorTimer.running)) {
+            root.lightRgbHex = root.info.rgbHex || root.info.hex || "#FFFFFF"
+            root.pendingHex = root.lightRgbHex
+        }
         if (!brightSlider.pressed) brightSlider.value = root.info.bright
         if (!ctSlider.pressed) ctSlider.value = root.info.ct
         if (!powerSwitch.pressed) powerSwitch.checked = root.info.power
         if (typeof delaySwitch !== "undefined" && !delaySwitch.pressed) delaySwitch.checked = (root.info.delayoff || 0) > 0
         if (typeof delaySlider !== "undefined" && !delaySlider.pressed && (root.info.delayoff || 0) > 0) delaySlider.value = root.info.delayoff
-        wheel.centerColor = root.info.power ? root.info.hex : "#555566"
+        root.updateLightWheel()
         root._syncing = false
     }
 
@@ -224,21 +371,17 @@ ApplicationWindow {
 
     function loadSceneDraft() {
         const scene = root.currentScene()
-        const previousSceneId = root.sceneDraft.id
-        const previousFrames = root.sceneFrames()
-        const previousKeyframeIndex = root.sceneKeyframeIndex
-        const previousFrameId = previousFrames.length > 0 && previousKeyframeIndex >= 0 && previousKeyframeIndex < previousFrames.length
-                ? previousFrames[previousKeyframeIndex].id : ""
+        const previousOpen = root.sceneOpenSteps || ({})
         root.sceneSyncing = true
         root.sceneDraft = scene ? JSON.parse(JSON.stringify(scene)) : ({})
         root.refreshSceneTargets()
         root.sceneTargetIndex = root.targetIndexFor(root.sceneDraft.target)
-        root.sceneKeyframeIndex = 0
-        if (scene && previousSceneId === scene.id) {
-            root.sceneKeyframeIndex = previousFrameId
-                    ? root.sceneKeyframeIndexById(previousFrameId)
-                    : Math.min(previousKeyframeIndex, Math.max(0, root.sceneFrames().length - 1))
+        const open = {}
+        const steps = root.sceneDraft.steps || []
+        for (let i = 0; i < steps.length; i++) {
+            if (previousOpen[steps[i].id]) open[steps[i].id] = true
         }
+        root.sceneOpenSteps = open
         root.syncSceneEditor()
         root.sceneDirty = false
         root.sceneSyncing = false
@@ -252,139 +395,34 @@ ApplicationWindow {
         root.sceneDirty = true
     }
 
-    function sceneFrames() {
-        return root.sceneDraft.timeline && root.sceneDraft.timeline.keyframes
-                ? root.sceneDraft.timeline.keyframes : []
-    }
-
-    function sceneKeyframeIndexById(id) {
-        const frames = root.sceneFrames()
-        for (let i = 0; i < frames.length; i++) {
-            if (frames[i].id === id) return i
-        }
-        return 0
-    }
-
-    function ensureSceneTimeline() {
-        if (!root.sceneDraft.timeline)
-            root.sceneDraft.timeline = {duration: 5000, keyframes: []}
-        const timeline = root.sceneDraft.timeline
-        if (!timeline.duration) timeline.duration = 5000
-        if (!timeline.keyframes) timeline.keyframes = []
-        if (!root.sceneDraft.playback)
-            root.sceneDraft.playback = {on_manual: "stop", end_mode: "hold", repeat: false}
-        if (timeline.keyframes.length === 0 && backend) {
-            const base = root.sceneDraft.simple || {on: true, brightness: 100, color: {mode: "rgb", value: "#FFFFFF"}}
-            const color = JSON.parse(JSON.stringify(base.color || {mode: "rgb", value: "#FFFFFF"}))
-            timeline.keyframes = [
-                {id: backend.newKeyframeId(), time: 0, on: base.on !== undefined ? base.on : true,
-                 brightness: base.brightness || 100, color: color},
-                {id: backend.newKeyframeId(), time: timeline.duration, on: base.on !== undefined ? base.on : true,
-                 brightness: base.brightness || 100, color: JSON.parse(JSON.stringify(color))}
-            ]
-        }
+    function sceneSteps() {
+        return root.sceneDraft.steps || []
     }
 
     function syncSceneEditor() {
-        let state = null
-        if (root.sceneDraft.mode === "timed") {
-            const frames = root.sceneFrames()
-            if (frames.length > 0) {
-                root.sceneKeyframeIndex = Math.max(0, Math.min(root.sceneKeyframeIndex, frames.length - 1))
-                state = frames[root.sceneKeyframeIndex]
-            } else {
-                root.sceneKeyframeIndex = 0
-            }
-        } else {
-            state = root.sceneDraft.simple || null
-        }
+        const state = root.sceneDraft.mode === "preset" ? root.sceneDraft.preset : null
         root.sceneEditState = state ? JSON.parse(JSON.stringify(state)) : ({})
         const color = state ? state.color : null
         root.sceneWheelColor = color && color.mode === "rgb" ? color.value : "#FFFFFF"
     }
 
     function updateSceneEdit(field, value) {
-        if (!root.sceneDraft.id) return
-        if (root.sceneDraft.mode === "timed") {
-            const frames = root.sceneFrames()
-            if (root.sceneKeyframeIndex < 0 || root.sceneKeyframeIndex >= frames.length) return
-            frames[root.sceneKeyframeIndex][field] = value
-        } else {
-            if (!root.sceneDraft.simple) root.sceneDraft.simple = {}
-            root.sceneDraft.simple[field] = value
-        }
+        if (!root.sceneDraft.id || root.sceneDraft.mode !== "preset") return
+        if (!root.sceneDraft.preset) root.sceneDraft.preset = {}
+        root.sceneDraft.preset[field] = value
         root.markSceneDirty()
     }
 
     function setSceneMode(mode) {
-        if (mode !== "simple" && mode !== "timed") return
+        if (mode !== "preset" && mode !== "timed") return
         if (root.sceneDraft.mode === mode) return
         root.sceneDraft.mode = mode
-        root.sceneKeyframeIndex = 0
-        if (mode === "timed") root.ensureSceneTimeline()
-        root.markSceneDirty()
-    }
-
-    function selectSceneKeyframe(index) {
-        const frames = root.sceneFrames()
-        if (index < 0 || index >= frames.length) return
-        root.sceneSyncing = true
-        root.sceneKeyframeIndex = index
-        root.syncSceneEditor()
-        root.sceneSyncing = false
-    }
-
-    function addSceneKeyframe() {
-        if (root.sceneDraft.mode !== "timed" || !backend) return
-        root.ensureSceneTimeline()
-        const timeline = root.sceneDraft.timeline
-        const frames = timeline.keyframes
-        const duration = Number(timeline.duration) || 5000
-        const points = [0, duration]
-        for (let i = 0; i < frames.length; i++) points.push(Number(frames[i].time) || 0)
-        points.sort(function(a, b) { return a - b })
-        let bestGap = -1, bestA = 0, bestB = duration
-        for (let i = 1; i < points.length; i++) {
-            const gap = points[i] - points[i - 1]
-            if (gap > bestGap) { bestGap = gap; bestA = points[i - 1]; bestB = points[i] }
-        }
-        let time = Math.round((bestA + bestB) / 2)
-        if (bestGap <= 0) time = Math.min(duration, (frames.length ? Number(frames[frames.length - 1].time) : 0) + 100)
-        const base = root.sceneEditState && root.sceneEditState.color
-                ? root.sceneEditState : (root.sceneDraft.simple || {})
-        const id = backend.newKeyframeId()
-        frames.push({id: id, time: time, on: base.on !== undefined ? base.on : true,
-                     brightness: base.brightness || 100,
-                     color: JSON.parse(JSON.stringify(base.color || {mode: "rgb", value: "#FFFFFF"}))})
-        frames.sort(function(a, b) { return a.time - b.time })
-        root.sceneKeyframeIndex = root.sceneKeyframeIndexById(id)
-        root.markSceneDirty()
-    }
-
-    function removeSceneKeyframe() {
-        const frames = root.sceneFrames()
-        if (frames.length <= 1 || root.sceneKeyframeIndex < 0 || root.sceneKeyframeIndex >= frames.length) return
-        frames.splice(root.sceneKeyframeIndex, 1)
-        root.sceneKeyframeIndex = Math.min(root.sceneKeyframeIndex, frames.length - 1)
-        root.markSceneDirty()
-    }
-
-    function setSceneDuration(value) {
-        if (!root.sceneDraft.timeline) return
-        const timeline = root.sceneDraft.timeline
-        const oldDuration = Number(timeline.duration) || 5000
-        const duration = Math.max(100, Math.round(Number(value) || oldDuration))
-        if (duration === oldDuration) return
-        const ratio = duration / oldDuration
-        timeline.duration = duration
-        const frames = root.sceneFrames()
-        for (let i = 0; i < frames.length; i++)
-            frames[i].time = Math.max(0, Math.min(duration, Math.round(frames[i].time * ratio)))
+        if (mode === "timed" && !root.sceneDraft.steps) root.sceneDraft.steps = []
         root.markSceneDirty()
     }
 
     function setSceneEndMode(index) {
-        const modes = ["hold", "repeat", "pingpong"]
+        const modes = ["hold", "repeat"]
         if (index < 0 || index >= modes.length) return
         if (!root.sceneDraft.playback) root.sceneDraft.playback = {}
         root.sceneDraft.playback.end_mode = modes[index]
@@ -392,15 +430,52 @@ ApplicationWindow {
         root.markSceneDirty()
     }
 
-    function setSceneKeyframeTime(value) {
-        const frames = root.sceneFrames()
-        if (root.sceneKeyframeIndex < 0 || root.sceneKeyframeIndex >= frames.length) return
-        const id = frames[root.sceneKeyframeIndex].id
-        const duration = Number(root.sceneDraft.timeline.duration) || 5000
-        frames[root.sceneKeyframeIndex].time = Math.max(0, Math.min(duration, Math.round(Number(value) || 0)))
-        frames.sort(function(a, b) { return a.time - b.time })
-        root.sceneKeyframeIndex = root.sceneKeyframeIndexById(id)
+    function addSceneStep() {
+        if (root.sceneDraft.mode !== "timed" || !backend) return
+        if (!root.sceneDraft.steps) root.sceneDraft.steps = []
+        const base = root.sceneDraft.preset || {on: true, brightness: 100, color: {mode: "rgb", value: "#FFFFFF"}}
+        const step = {
+            id: backend.newStepId(),
+            on: base.on !== undefined ? base.on : true,
+            brightness: base.brightness !== undefined ? base.brightness : 100,
+            color: JSON.parse(JSON.stringify(base.color || {mode: "rgb", value: "#FFFFFF"})),
+            delay: 1000
+        }
+        root.sceneDraft.steps.push(step)
+        const open = Object.assign({}, root.sceneOpenSteps)
+        open[step.id] = true                 // une nouvelle step est dépliée
+        root.sceneOpenSteps = open
         root.markSceneDirty()
+    }
+
+    function removeSceneStep(index) {
+        const steps = root.sceneSteps()
+        if (index < 0 || index >= steps.length) return
+        const removed = steps[index]
+        steps.splice(index, 1)
+        const open = Object.assign({}, root.sceneOpenSteps)
+        delete open[removed.id]
+        root.sceneOpenSteps = open
+        root.markSceneDirty()
+    }
+
+    function toggleSceneStep(id) {
+        const open = Object.assign({}, root.sceneOpenSteps)
+        open[id] = !open[id]
+        root.sceneOpenSteps = open
+    }
+
+    function updateSceneStep(index, field, value) {
+        if (root.sceneDraft.mode !== "timed") return
+        const steps = root.sceneSteps()
+        if (index < 0 || index >= steps.length) return
+        steps[index][field] = value
+        root.markSceneDirty()
+    }
+
+    function setSceneStepDelay(index, value) {
+        const delay = Math.max(1000, Math.min(60000, Math.round(Number(value) || 1000)))
+        root.updateSceneStep(index, "delay", delay)
     }
 
     function selectScene(index) {
@@ -533,12 +608,15 @@ ApplicationWindow {
         function onProvApJoined(ip) { provDialog.lampIp = ip }
         function onProvJoinDone(ok, msg) { if (ok) provDialog.step = 1; else provDialog.log += "✗ " + msg + "\n" }
         function onQuickColorsChanged(list) { root.quickColors = list }
+        function onDiagnosticLog(event) { root.addDiagnosticLog(event) }
+        function onDiagnosticBusyChanged(busy) { root.diagnosticBusy = busy }
     }
 
-    // envois throttlés pendant les drags
-    Timer { id: colorTimer; interval: 120; onTriggered: backend.setColor(root.current, root.pendingHex) }
-    Timer { id: brightTimer; interval: 150; onTriggered: backend.setBrightness(root.current, Math.round(brightSlider.value)) }
-    Timer { id: ctTimer; interval: 150; onTriggered: backend.setCt(root.current, Math.round(ctSlider.value), Math.round(brightSlider.value)) }
+    // Envois throttlés pendant les drags : chaque envoi contient tout l'état
+    // affiché (power, brightness et le mode CT/RGB sélectionné).
+    Timer { id: colorTimer; interval: 120; onTriggered: root.sendLightState() }
+    Timer { id: brightTimer; interval: 150; onTriggered: root.sendLightState() }
+    Timer { id: ctTimer; interval: 150; onTriggered: root.sendLightState() }
     Timer { id: roomBrightTimer; interval: 150; onTriggered: { const r = root.currentRoom(); if (r) backend.roomSetBrightness(r.name, Math.round(roomBrightSlider.value)) } }
     Timer { id: roomCtTimer; interval: 150; onTriggered: { const r = root.currentRoom(); if (r) backend.roomSetCt(r.name, Math.round(roomCtSlider.value)) } }
     Timer { id: roomColorTimer; interval: 120; onTriggered: { const r = root.currentRoom(); if (r) backend.roomSetColor(r.name, root.pendingRoomHex) } }
@@ -928,10 +1006,30 @@ ApplicationWindow {
                     Label { text: root.info.power ? tr("on") : tr("off"); color: root.info.power ? "#7ee2a8" : "#8fa3bf"; font.bold: true }
                     Switch {
                         id: powerSwitch
+                        objectName: "lightPowerSwitch"
                         // Anti-reclick ciblé : les autres contrôles restent actifs.
                         enabled: !root.info.pending
-                        onToggled: if (!root._syncing) backend.setPower(root.current, checked)
+                        onToggled: if (!root._syncing) root.sendLightStateWithPower(true)
                     }
+                }
+
+                // Sélecteur de mode : la température est le mode par défaut.
+                RowLayout {
+                    objectName: "lightModeToggle"
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Label { text: tr("color_mode"); color: "#8fa3bf"; font.pixelSize: 12 }
+                    Button {
+                        text: tr("temp")
+                        highlighted: root.lightMode === "ct"
+                        onClicked: root.setLightMode("ct")
+                    }
+                    Button {
+                        text: tr("scene_color")
+                        highlighted: root.lightMode === "rgb"
+                        onClicked: root.setLightMode("rgb")
+                    }
+                    Item { Layout.fillWidth: true }
                 }
 
                 RowLayout {
@@ -941,14 +1039,22 @@ ApplicationWindow {
 
                     ColorWheel {
                         id: wheel
+                        objectName: "lightColorWheel"
+                        visible: root.lightMode === "rgb"
                         Layout.preferredWidth: Math.min(230, bulbPane.width * 0.4)
                         Layout.preferredHeight: Layout.preferredWidth
                         Layout.alignment: Qt.AlignVCenter
                         onColorPicked: (h, s) => {
+                            root._colorEditing = true
                             root.pendingHex = root.hsvToHex(h, s, 1.0)
+                            root.lightRgbHex = root.pendingHex
+                            wheel.centerColor = root.pendingHex
                             colorTimer.restart()
                         }
-                        onReleased: backend.setColor(root.current, root.pendingHex)
+                        onReleased: {
+                            root._colorEditing = false
+                            root.sendLightState()
+                        }
                     }
 
                     ColumnLayout {
@@ -966,15 +1072,18 @@ ApplicationWindow {
                             }
                             Slider {
                                 id: brightSlider
+                                objectName: "lightBrightnessSlider"
                                 Layout.fillWidth: true
                                 from: 1; to: 100; stepSize: 1
                                 onMoved: brightTimer.restart()
-                                onPressedChanged: if (!pressed) backend.setBrightness(root.current, Math.round(value))
+                                onPressedChanged: if (!pressed) root.sendLightState()
                             }
                         }
 
                         ColumnLayout {
+                            objectName: "lightCtControls"
                             Layout.fillWidth: true
+                            visible: root.lightMode === "ct"
                             spacing: 4
                             // visible aussi pour les strips : le backend émule le CT en RGB
                             RowLayout {
@@ -988,10 +1097,11 @@ ApplicationWindow {
                             }
                             Slider {
                                 id: ctSlider
+                                objectName: "lightCtSlider"
                                 Layout.fillWidth: true
                                 from: 1700; to: 6500; stepSize: 50
                                 onMoved: ctTimer.restart()
-                                onPressedChanged: if (!pressed) backend.setCt(root.current, Math.round(value), Math.round(brightSlider.value))
+                                onPressedChanged: if (!pressed) root.sendLightState()
                             }
                         }
 
@@ -1316,11 +1426,11 @@ ApplicationWindow {
                         Label { text: tr("scene_mode"); color: "#c8cfdb" }
                         ComboBox {
                             id: sceneModeCombo
-                            model: [tr("mode_simple"), tr("mode_timed")]
+                            model: [tr("mode_preset"), tr("mode_timed")]
                             currentIndex: root.sceneDraft.mode === "timed" ? 1 : 0
                             onActivated: {
                                 if (!root.sceneSyncing)
-                                    root.setSceneMode(index === 1 ? "timed" : "simple")
+                                    root.setSceneMode(index === 1 ? "timed" : "preset")
                             }
                         }
                         Label {
@@ -1346,161 +1456,217 @@ ApplicationWindow {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 8
-                            Label { text: tr("timeline_duration"); color: "#c8cfdb" }
-                            SpinBox {
-                                id: sceneDurationSpin
-                                from: 100; to: 3600000; stepSize: 100
-                                value: root.sceneDraft.timeline ? root.sceneDraft.timeline.duration : 5000
-                                onValueModified: root.setSceneDuration(value)
-                            }
-                            Label { text: "ms"; color: "#8fa3bf" }
-                            Item { Layout.fillWidth: true }
-                            Label { text: tr("timeline_end"); color: "#c8cfdb" }
+                            Label { text: tr("scene_end"); color: "#c8cfdb" }
                             ComboBox {
                                 id: sceneEndModeCombo
-                                model: [tr("end_hold"), tr("end_repeat"), tr("end_pingpong")]
-                                currentIndex: root.sceneDraft.playback && root.sceneDraft.playback.end_mode === "repeat" ? 1 :
-                                              (root.sceneDraft.playback && root.sceneDraft.playback.end_mode === "pingpong" ? 2 : 0)
+                                model: [tr("end_hold"), tr("end_repeat")]
+                                currentIndex: root.sceneDraft.playback && root.sceneDraft.playback.end_mode === "repeat" ? 1 : 0
                                 onActivated: if (!root.sceneSyncing) root.setSceneEndMode(index)
                             }
+                            Item { Layout.fillWidth: true }
                         }
 
                         RowLayout {
                             Layout.fillWidth: true
-                            Label { text: tr("keyframes"); color: "#c8cfdb" }
+                            Label { text: tr("steps"); color: "#c8cfdb" }
                             Item { Layout.fillWidth: true }
-                            Button {
-                                text: scenePane.width < 560 ? "＋" : tr("add_keyframe")
-                                ToolTip.text: tr("add_keyframe")
-                                ToolTip.visible: hovered
-                                onClicked: root.addSceneKeyframe()
-                            }
-                            Button {
-                                text: scenePane.width < 560 ? "−" : tr("remove_keyframe")
-                                ToolTip.text: tr("remove_keyframe")
-                                ToolTip.visible: hovered
-                                enabled: root.sceneFrames().length > 1
-                                onClicked: root.removeSceneKeyframe()
-                            }
                         }
 
-                        Rectangle {
-                            id: sceneTimelineTrack
+                        Label {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 58
-                            color: "#10131a"
-                            radius: 6
-                            clip: true
-                            Rectangle {
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.margins: 12
-                                height: 2
-                                color: "#3b4252"
-                            }
-                            Repeater {
-                                model: root.sceneFrames()
-                                delegate: Rectangle {
-                                    required property var modelData
-                                    required property int index
-                                    width: 14; height: 14; radius: 7
-                                    x: Math.max(0, Math.min(sceneTimelineTrack.width - width - 12,
-                                          12 + (Number(modelData.time) || 0) / Math.max(1, Number(root.sceneDraft.timeline ? root.sceneDraft.timeline.duration : 5000) || 5000) * (sceneTimelineTrack.width - 24 - width)))
-                                    y: (sceneTimelineTrack.height - height) / 2 - 7
-                                    color: root.sceneKeyframeIndex === index ? "#FFE135" :
-                                           (modelData.color && modelData.color.mode === "rgb" ? modelData.color.value : "#F4D35E")
-                                    border.color: root.sceneKeyframeIndex === index ? "#FFFFFF" : "#0A0C10"
-                                    border.width: 2
-                                    MouseArea { anchors.fill: parent; onClicked: root.selectSceneKeyframe(index) }
-                                }
-                            }
-                            Label {
-                                anchors.left: parent.left; anchors.bottom: parent.bottom
-                                anchors.margins: 5
-                                width: Math.min(implicitWidth, parent.width * 0.25)
-                                text: "0 ms"; color: "#667085"; font.pixelSize: 10
-                                elide: Text.ElideRight
-                            }
-                            Label {
-                                anchors.right: parent.right; anchors.bottom: parent.bottom
-                                anchors.margins: 5
-                                width: Math.min(implicitWidth, parent.width * 0.35)
-                                text: (root.sceneDraft.timeline ? root.sceneDraft.timeline.duration : 5000) + " ms"
-                                color: "#667085"; font.pixelSize: 10
-                                elide: Text.ElideRight
-                                horizontalAlignment: Text.AlignRight
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Label {
-                                text: scenePane.width < 560 ? "#" + (root.sceneKeyframeIndex + 1) :
-                                      tr("keyframe_selected") + " " + (root.sceneKeyframeIndex + 1)
-                                color: "#c8cfdb"
-                            }
-                            Item { Layout.fillWidth: true }
-                            Label {
-                                text: tr("keyframe_time")
-                                visible: scenePane.width >= 560
-                                color: "#c8cfdb"
-                            }
-                            SpinBox {
-                                id: sceneKeyframeTimeSpin
-                                from: 0
-                                to: root.sceneDraft.timeline ? root.sceneDraft.timeline.duration : 5000
-                                stepSize: 100
-                                value: root.sceneEditState.time !== undefined ? root.sceneEditState.time : 0
-                                onValueModified: root.setSceneKeyframeTime(value)
-                            }
-                            Label { text: "ms"; color: "#8fa3bf" }
+                            visible: root.sceneSteps().length === 0
+                            text: tr("no_steps")
+                            color: "#8fa3bf"
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
                         }
 
                         Repeater {
-                            model: root.sceneFrames()
+                            model: root.sceneSteps()
                             delegate: Rectangle {
+                                id: sceneStepDelegate
                                 required property var modelData
                                 required property int index
+                                property string stepWheelColor: modelData.color && modelData.color.mode === "rgb" ? modelData.color.value : "#FFFFFF"
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 30
-                                radius: 5
+                                Layout.preferredHeight: sceneStepLayout.implicitHeight + 16
+                                radius: 6
                                 clip: true
-                                color: root.sceneKeyframeIndex === index ? "#2b3a55" : "#1a1d24"
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: 7
+                                color: root.sceneOpenSteps[modelData.id] ? "#202634" : "#1a1d24"
+
+                                ColumnLayout {
+                                    id: sceneStepLayout
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: 8
                                     spacing: 8
-                                    clip: true
-                                    Rectangle {
-                                        width: 12; height: 12; radius: 6
-                                        color: modelData.color && modelData.color.mode === "rgb" ? modelData.color.value : "#F4D35E"
-                                    }
-                                    Label {
-                                        text: "#" + (index + 1) + " · " + (Number(modelData.time) || 0) + " ms"
-                                        color: "#eeeeee"
+
+                                    RowLayout {
                                         Layout.fillWidth: true
-                                        Layout.minimumWidth: 0
-                                        elide: Text.ElideRight
+                                        spacing: 7
+                                        Button {
+                                            text: root.sceneOpenSteps[modelData.id] ? "▾" : "▸"
+                                            flat: true
+                                            Layout.preferredWidth: 28
+                                            onClicked: root.toggleSceneStep(modelData.id)
+                                        }
+                                        Label {
+                                            text: tr("step") + " " + (index + 1)
+                                            color: "#eeeeee"
+                                            font.bold: true
+                                        }
+                                        Rectangle {
+                                            width: 12; height: 12; radius: 6
+                                            color: modelData.color && modelData.color.mode === "rgb" ? modelData.color.value : "#F4D35E"
+                                        }
+                                        Label {
+                                            text: (modelData.on ? tr("on") : tr("off")) + " · " + (Number(modelData.brightness) || 0) + " %"
+                                            color: "#8fa3bf"
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            elide: Text.ElideRight
+                                        }
+                                        Label { text: tr("step_delay"); color: "#c8cfdb" }
+                                        SpinBox {
+                                            from: 1000; to: 60000; stepSize: 100
+                                            editable: true
+                                            value: Math.max(1000, Math.min(60000, Number(modelData.delay) || 1000))
+                                            Layout.preferredWidth: 125
+                                            onValueModified: if (!root.sceneSyncing) root.setSceneStepDelay(index, value)
+                                        }
+                                        Label { text: "ms"; color: "#8fa3bf" }
                                     }
-                                    Label {
-                                        text: (Number(modelData.brightness) || 0) + " %"
-                                        color: "#8fa3bf"
-                                        Layout.preferredWidth: 42
-                                        Layout.maximumWidth: 42
-                                        elide: Text.ElideRight
+
+                                    ColumnLayout {
+                                        id: sceneStepContent
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        visible: root.sceneOpenSteps[modelData.id] === true
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Label { text: tr("scene_power"); color: "#c8cfdb" }
+                                            Item { Layout.fillWidth: true }
+                                            Switch {
+                                                checked: modelData.on !== undefined ? modelData.on : true
+                                                onToggled: if (!root.sceneSyncing && checked !== modelData.on)
+                                                    root.updateSceneStep(index, "on", checked)
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 4
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                Label { text: tr("brightness"); color: "#c8cfdb" }
+                                                Item { Layout.fillWidth: true }
+                                                Label { text: Math.round(sceneStepBrightness.value) + " %"; color: "#8fa3bf" }
+                                            }
+                                            Slider {
+                                                id: sceneStepBrightness
+                                                Layout.fillWidth: true
+                                                from: 1; to: 100; stepSize: 1
+                                                value: modelData.brightness !== undefined ? modelData.brightness : 100
+                                                onMoved: if (!root.sceneSyncing)
+                                                    root.updateSceneStep(index, "brightness", Math.round(value))
+                                            }
+                                        }
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 10
+                                            Label { text: tr("scene_color"); color: "#c8cfdb" }
+                                            ComboBox {
+                                                model: [tr("mode_rgb"), tr("mode_ct")]
+                                                currentIndex: modelData.color && modelData.color.mode === "ct" ? 1 : 0
+                                                onActivated: {
+                                                    if (!root.sceneSyncing) {
+                                                        root.updateSceneStep(index, "color", index === 1
+                                                                ? {mode: "ct", value: 4000}
+                                                                : {mode: "rgb", value: sceneStepDelegate.stepWheelColor})
+                                                    }
+                                                }
+                                            }
+                                            Item { Layout.fillWidth: true }
+                                        }
+
+                                        ColorWheel {
+                                            Layout.preferredWidth: Math.min(170, scenePane.width * 0.3)
+                                            Layout.preferredHeight: Layout.preferredWidth
+                                            Layout.alignment: Qt.AlignHCenter
+                                            visible: !!modelData.color && modelData.color.mode !== "ct"
+                                            centerColor: sceneStepDelegate.stepWheelColor
+                                            onColorPicked: (h, s) => {
+                                                if (root.sceneSyncing) return
+                                                const hex = root.hsvToHex(h, s, 1.0)
+                                                root.updateSceneStep(index, "color", {mode: "rgb", value: hex})
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 4
+                                            visible: !!modelData.color && modelData.color.mode === "ct"
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                Label { text: tr("temp"); color: "#c8cfdb" }
+                                                Item { Layout.fillWidth: true }
+                                                Label { text: Math.round(sceneStepCt.value) + " K"; color: "#8fa3bf" }
+                                            }
+                                            Slider {
+                                                id: sceneStepCt
+                                                Layout.fillWidth: true
+                                                from: 1700; to: 6500; stepSize: 50
+                                                value: modelData.color && modelData.color.mode === "ct" ? modelData.color.value : 4000
+                                                onMoved: if (!root.sceneSyncing)
+                                                    root.updateSceneStep(index, "color", {mode: "ct", value: Math.round(value)})
+                                            }
+                                        }
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Item { Layout.fillWidth: true }
+                                            Button {
+                                                id: sceneStepDeleteBtn
+                                                text: "X"
+                                                Layout.preferredWidth: 34
+                                                Layout.preferredHeight: 28
+                                                ToolTip.text: tr("remove_step")
+                                                ToolTip.visible: hovered
+                                                onClicked: root.removeSceneStep(index)
+                                                background: Rectangle {
+                                                    radius: 6
+                                                    color: "#2a1a1e"
+                                                    border.color: "#e06060"
+                                                    border.width: 1
+                                                }
+                                                contentItem: Label {
+                                                    text: sceneStepDeleteBtn.text
+                                                    color: "#e06060"
+                                                    font.bold: true
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    verticalAlignment: Text.AlignVCenter
+                                                }
+                                            }
+                                        }
                                     }
                                 }
-                                MouseArea { anchors.fill: parent; onClicked: root.selectSceneKeyframe(index) }
                             }
+                        }
+
+                        Button {
+                            Layout.fillWidth: true
+                            text: tr("add_step")
+                            onClicked: root.addSceneStep()
                         }
                     }
 
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 10
-                        visible: root.sceneDraft.mode !== "timed" || root.sceneFrames().length > 0
+                        visible: root.sceneDraft.mode === "preset"
 
                         RowLayout {
                             Layout.fillWidth: true
@@ -1730,11 +1896,190 @@ ApplicationWindow {
                     }
                 }
 
+                // ---- catégorie Diagnostic ----
+                ColumnLayout {
+                    id: diagnosticPanel
+                    objectName: "diagnosticPanel"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 8
+                    visible: root.settingsCatIndex === 2
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Label { text: tr("diagnostic_lamp"); color: "#c8cfdb" }
+                        ComboBox {
+                            id: diagnosticLampCombo
+                            objectName: "diagnosticLampCombo"
+                            Layout.fillWidth: true
+                            model: root.bulbList
+                            textRole: "label"
+                            currentIndex: root.displayIndexForRow(root.diagnosticRow)
+                            enabled: !root.diagnosticBusy && root.bulbList.length > 0
+                            onActivated: {
+                                if (index >= 0 && index < root.bulbList.length)
+                                    root.diagnosticRow = root.bulbList[index].backendRow
+                            }
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        visible: root.bulbList.length === 0
+                        text: tr("diagnostic_no_lamp")
+                        color: "#e0a060"
+                        font.pixelSize: 11
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Label { text: tr("diagnostic_command"); color: "#c8cfdb" }
+                        ComboBox {
+                            id: diagnosticCommandCombo
+                            objectName: "diagnosticCommandCombo"
+                            Layout.fillWidth: true
+                            model: root.diagnosticPresets
+                            textRole: "label"
+                            currentIndex: root.diagnosticCommandIndex
+                            enabled: !root.diagnosticBusy
+                            onActivated: root.applyDiagnosticPreset(index)
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Label { text: tr("diagnostic_method"); color: "#c8cfdb" }
+                        TextField {
+                            id: diagnosticMethodField
+                            objectName: "diagnosticMethodField"
+                            Layout.fillWidth: true
+                            text: root.diagnosticMethod
+                            enabled: !root.diagnosticBusy
+                            font.family: "monospace"
+                            onTextEdited: root.diagnosticMethod = text
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Label { text: tr("diagnostic_params"); color: "#c8cfdb" }
+                        TextField {
+                            id: diagnosticParamsField
+                            objectName: "diagnosticParamsField"
+                            Layout.fillWidth: true
+                            text: root.diagnosticParamsText
+                            enabled: !root.diagnosticBusy
+                            font.family: "monospace"
+                            font.pixelSize: 11
+                            onTextEdited: root.diagnosticParamsText = text
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: tr("diagnostic_hint")
+                        color: "#e0a060"
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Button {
+                            text: tr("diagnostic_send")
+                            highlighted: true
+                            enabled: !root.diagnosticBusy && root.diagnosticRow >= 0
+                            onClicked: root.runDiagnostic()
+                        }
+                        BusyIndicator {
+                            running: root.diagnosticBusy
+                            visible: root.diagnosticBusy
+                            Layout.preferredWidth: 24
+                            Layout.preferredHeight: 24
+                        }
+                        Label {
+                            text: tr("diagnostic_busy")
+                            visible: root.diagnosticBusy
+                            color: "#8fa3bf"
+                            font.pixelSize: 11
+                        }
+                        Item { Layout.fillWidth: true }
+                        Button {
+                            text: tr("diagnostic_clear")
+                            enabled: root.diagnosticLogs.length > 0 && !root.diagnosticBusy
+                            onClicked: root.diagnosticLogs = []
+                        }
+                    }
+
+                    Label {
+                        text: tr("diagnostic_logs")
+                        color: "#c8cfdb"
+                        font.pixelSize: 12
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.minimumHeight: 70
+                        color: "#10131a"
+                        radius: 6
+                        border.color: "#2a2e37"
+                        border.width: 1
+
+                        ListView {
+                            id: diagnosticLogList
+                            objectName: "diagnosticLogList"
+                            anchors.fill: parent
+                            anchors.margins: 6
+                            clip: true
+                            model: root.diagnosticLogs
+                            spacing: 4
+                            onCountChanged: positionViewAtEnd()
+
+                            delegate: Rectangle {
+                                required property var modelData
+                                width: diagnosticLogList.width
+                                height: diagnosticLogLabel.implicitHeight + 8
+                                color: "#171a21"
+                                radius: 4
+
+                                Label {
+                                    id: diagnosticLogLabel
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: 4
+                                    text: root.formatDiagnosticLog(modelData)
+                                    color: root.diagnosticLogColor(modelData)
+                                    font.family: "monospace"
+                                    font.pixelSize: 11
+                                    wrapMode: Text.WrapAnywhere
+                                }
+                            }
+
+                            Label {
+                                anchors.centerIn: parent
+                                visible: root.diagnosticLogs.length === 0
+                                text: tr("diagnostic_empty")
+                                color: "#667085"
+                                font.pixelSize: 12
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                    }
+                }
+
                 // ---- catégorie À propos ----
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 10
-                    visible: root.settingsCatIndex === 2
+                    visible: root.settingsCatIndex === 3
                     Image {
                         source: appIcon
                         Layout.preferredWidth: 64
