@@ -23,8 +23,8 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from yeelume import (Bulb, BulbError, discover, load_config, save_config,
-                      PROPS_STATE, default_subnets)
+from yeelume import (Bulb, BulbError, CONFIG_PATH, discover, load_config, save_config,
+                      PROPS_STATE, default_subnets, reconcile_bulbs)
 
 
 def hex_of(v):
@@ -41,8 +41,8 @@ def open_bulbs(target):
     if not specs:
         print("Aucune lampe en config — scan du réseau…", file=sys.stderr)
         found = discover(cfg.get("subnets", "auto"))
-        specs = [{"ip": b.host, "name": b.props.get("name") or b.host} for b in found]
-        cfg["bulbs"] = specs
+        reconcile_bulbs(cfg, found)
+        specs = cfg.get("bulbs", [])
         save_config(cfg)
         for b in found:
             b.close()
@@ -61,7 +61,8 @@ def open_bulbs(target):
     bulbs = []
     for s in specs:
         try:
-            b = Bulb(s["ip"], name=s.get("name") or s["ip"])
+            b = Bulb(s["ip"], name=s.get("name") or s["ip"],
+                     yeelight_id=s.get("yeelight_id"))
             try:
                 b.get_props(PROPS_STATE)
             except BulbError:
@@ -87,22 +88,21 @@ def run_on(bulbs, cfg, fn, label):
 def cmd_discover(args):
     cfg = load_config()
     subs = cfg.get("subnets", "auto")
-    print(f"Scan de {subs if subs != 'auto' else default_subnets()} sur le port 55443…")
+    print(f"Scan SSDP + TCP de {subs if subs != 'auto' else default_subnets()}…")
     found = discover(subs)
-    known = {b["ip"]: b for b in cfg.get("bulbs", [])}
-    merged = []
+    result = reconcile_bulbs(cfg, found)
     for b in found:
         ip = b.host
-        name = (known.get(ip, {}).get("name")) or b.props.get("name") or ip
-        merged.append({"ip": ip, "name": name})
-        print(f"💡 {ip}  modèle={b.props.get('model')}  fw={b.props.get('fw_ver')}  nom='{b.props.get('name') or ''}'")
+        print(f"💡 {ip}  id={getattr(b, 'yeelight_id', None) or '—'}  "
+              f"modèle={b.props.get('model')}  fw={b.props.get('fw_ver')}  "
+              f"nom='{b.props.get('name') or ''}'")
         b.close()
-    for ip, spec in known.items():
-        if ip not in {m["ip"] for m in merged}:
-            merged.append(spec)
-    cfg["bulbs"] = merged
+    for name, old_ip, new_ip in result["migrated"]:
+        print(f"💡 « {name} » retrouvée : IP {old_ip} → {new_ip}")
+    for conflict in result["conflicts"]:
+        print(f"⚠️  conflit d'identité : {conflict.get('detail', conflict)}", file=sys.stderr)
     save_config(cfg)
-    print(f"{len(merged)} lampe(s) au total dans {os.path.expanduser('~/.config/yeelume/config.json')}")
+    print(f"{len(cfg.get('bulbs', []))} lampe(s) au total dans {CONFIG_PATH}")
     return 0
 
 

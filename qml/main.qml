@@ -69,6 +69,7 @@ ApplicationWindow {
                 name: info.name,
                 host: info.host,
                 online: info.online,
+                pending: info.pending === true,
                 power: info.power,
                 bright: info.bright,
                 hex: info.hex,
@@ -106,8 +107,25 @@ ApplicationWindow {
 
     // mode settings
     property bool settingsMode: false
-    property var settingsCategories: ["general", "about"]
+    property var settingsCategories: ["general", "advanced", "about"]
     property int settingsCatIndex: 0
+
+    // Scene manager : settingsMode masque la navigation normale, ce flag
+    // sélectionne la liste et le panneau de scenes à la place de Settings.
+    property bool sceneManagerMode: false
+    property var scenes: []
+    property int sceneIndex: -1
+    property bool editingSceneName: false
+    property bool sceneNameError: false
+    property var sceneDraft: ({})
+    property var sceneTargets: []
+    property int sceneTargetIndex: 0
+    property bool sceneDirty: false
+    property bool sceneSyncing: false
+    property var activeSceneIds: []
+    property color sceneWheelColor: "#FFFFFF"
+    property var sceneEditState: ({})   // simple ou keyframe sélectionnée (copie de travail)
+    property int sceneKeyframeIndex: 0
 
     function updateRoomWheel() {
         const r = root.currentRoom()
@@ -180,21 +198,333 @@ ApplicationWindow {
         return root.rooms[root.roomIndex]
     }
 
+    function refreshSceneTargets() {
+        if (!backend) { root.sceneTargets = []; return }
+        const targets = []
+        for (let i = 0; i < root.rooms.length; i++) {
+            const room = root.rooms[i]
+            targets.push({type: "room", id: room.id || ("room:" + room.name), label: room.name})
+        }
+        const n = backend.bulbsModel.rowCount()
+        for (let i = 0; i < n; i++) {
+            const info = backend.bulbInfo(i)
+            targets.push({type: "light", id: info.id || info.host, label: info.name})
+        }
+        root.sceneTargets = targets
+    }
+
+    function targetIndexFor(target) {
+        if (!target) return 0
+        for (let i = 0; i < root.sceneTargets.length; i++) {
+            const candidate = root.sceneTargets[i]
+            if (candidate.type === target.type && candidate.id === target.id) return i
+        }
+        return 0
+    }
+
+    function loadSceneDraft() {
+        const scene = root.currentScene()
+        const previousSceneId = root.sceneDraft.id
+        const previousFrames = root.sceneFrames()
+        const previousKeyframeIndex = root.sceneKeyframeIndex
+        const previousFrameId = previousFrames.length > 0 && previousKeyframeIndex >= 0 && previousKeyframeIndex < previousFrames.length
+                ? previousFrames[previousKeyframeIndex].id : ""
+        root.sceneSyncing = true
+        root.sceneDraft = scene ? JSON.parse(JSON.stringify(scene)) : ({})
+        root.refreshSceneTargets()
+        root.sceneTargetIndex = root.targetIndexFor(root.sceneDraft.target)
+        root.sceneKeyframeIndex = 0
+        if (scene && previousSceneId === scene.id) {
+            root.sceneKeyframeIndex = previousFrameId
+                    ? root.sceneKeyframeIndexById(previousFrameId)
+                    : Math.min(previousKeyframeIndex, Math.max(0, root.sceneFrames().length - 1))
+        }
+        root.syncSceneEditor()
+        root.sceneDirty = false
+        root.sceneSyncing = false
+    }
+
+    function markSceneDirty() {
+        // Les objets imbriqués d'un property var n'émettent pas de signal :
+        // réassigner le draft pour réévaluer roue, mode couleur et sliders.
+        root.sceneDraft = JSON.parse(JSON.stringify(root.sceneDraft))
+        root.syncSceneEditor()
+        root.sceneDirty = true
+    }
+
+    function sceneFrames() {
+        return root.sceneDraft.timeline && root.sceneDraft.timeline.keyframes
+                ? root.sceneDraft.timeline.keyframes : []
+    }
+
+    function sceneKeyframeIndexById(id) {
+        const frames = root.sceneFrames()
+        for (let i = 0; i < frames.length; i++) {
+            if (frames[i].id === id) return i
+        }
+        return 0
+    }
+
+    function ensureSceneTimeline() {
+        if (!root.sceneDraft.timeline)
+            root.sceneDraft.timeline = {duration: 5000, keyframes: []}
+        const timeline = root.sceneDraft.timeline
+        if (!timeline.duration) timeline.duration = 5000
+        if (!timeline.keyframes) timeline.keyframes = []
+        if (!root.sceneDraft.playback)
+            root.sceneDraft.playback = {on_manual: "stop", end_mode: "hold", repeat: false}
+        if (timeline.keyframes.length === 0 && backend) {
+            const base = root.sceneDraft.simple || {on: true, brightness: 100, color: {mode: "rgb", value: "#FFFFFF"}}
+            const color = JSON.parse(JSON.stringify(base.color || {mode: "rgb", value: "#FFFFFF"}))
+            timeline.keyframes = [
+                {id: backend.newKeyframeId(), time: 0, on: base.on !== undefined ? base.on : true,
+                 brightness: base.brightness || 100, color: color},
+                {id: backend.newKeyframeId(), time: timeline.duration, on: base.on !== undefined ? base.on : true,
+                 brightness: base.brightness || 100, color: JSON.parse(JSON.stringify(color))}
+            ]
+        }
+    }
+
+    function syncSceneEditor() {
+        let state = null
+        if (root.sceneDraft.mode === "timed") {
+            const frames = root.sceneFrames()
+            if (frames.length > 0) {
+                root.sceneKeyframeIndex = Math.max(0, Math.min(root.sceneKeyframeIndex, frames.length - 1))
+                state = frames[root.sceneKeyframeIndex]
+            } else {
+                root.sceneKeyframeIndex = 0
+            }
+        } else {
+            state = root.sceneDraft.simple || null
+        }
+        root.sceneEditState = state ? JSON.parse(JSON.stringify(state)) : ({})
+        const color = state ? state.color : null
+        root.sceneWheelColor = color && color.mode === "rgb" ? color.value : "#FFFFFF"
+    }
+
+    function updateSceneEdit(field, value) {
+        if (!root.sceneDraft.id) return
+        if (root.sceneDraft.mode === "timed") {
+            const frames = root.sceneFrames()
+            if (root.sceneKeyframeIndex < 0 || root.sceneKeyframeIndex >= frames.length) return
+            frames[root.sceneKeyframeIndex][field] = value
+        } else {
+            if (!root.sceneDraft.simple) root.sceneDraft.simple = {}
+            root.sceneDraft.simple[field] = value
+        }
+        root.markSceneDirty()
+    }
+
+    function setSceneMode(mode) {
+        if (mode !== "simple" && mode !== "timed") return
+        if (root.sceneDraft.mode === mode) return
+        root.sceneDraft.mode = mode
+        root.sceneKeyframeIndex = 0
+        if (mode === "timed") root.ensureSceneTimeline()
+        root.markSceneDirty()
+    }
+
+    function selectSceneKeyframe(index) {
+        const frames = root.sceneFrames()
+        if (index < 0 || index >= frames.length) return
+        root.sceneSyncing = true
+        root.sceneKeyframeIndex = index
+        root.syncSceneEditor()
+        root.sceneSyncing = false
+    }
+
+    function addSceneKeyframe() {
+        if (root.sceneDraft.mode !== "timed" || !backend) return
+        root.ensureSceneTimeline()
+        const timeline = root.sceneDraft.timeline
+        const frames = timeline.keyframes
+        const duration = Number(timeline.duration) || 5000
+        const points = [0, duration]
+        for (let i = 0; i < frames.length; i++) points.push(Number(frames[i].time) || 0)
+        points.sort(function(a, b) { return a - b })
+        let bestGap = -1, bestA = 0, bestB = duration
+        for (let i = 1; i < points.length; i++) {
+            const gap = points[i] - points[i - 1]
+            if (gap > bestGap) { bestGap = gap; bestA = points[i - 1]; bestB = points[i] }
+        }
+        let time = Math.round((bestA + bestB) / 2)
+        if (bestGap <= 0) time = Math.min(duration, (frames.length ? Number(frames[frames.length - 1].time) : 0) + 100)
+        const base = root.sceneEditState && root.sceneEditState.color
+                ? root.sceneEditState : (root.sceneDraft.simple || {})
+        const id = backend.newKeyframeId()
+        frames.push({id: id, time: time, on: base.on !== undefined ? base.on : true,
+                     brightness: base.brightness || 100,
+                     color: JSON.parse(JSON.stringify(base.color || {mode: "rgb", value: "#FFFFFF"}))})
+        frames.sort(function(a, b) { return a.time - b.time })
+        root.sceneKeyframeIndex = root.sceneKeyframeIndexById(id)
+        root.markSceneDirty()
+    }
+
+    function removeSceneKeyframe() {
+        const frames = root.sceneFrames()
+        if (frames.length <= 1 || root.sceneKeyframeIndex < 0 || root.sceneKeyframeIndex >= frames.length) return
+        frames.splice(root.sceneKeyframeIndex, 1)
+        root.sceneKeyframeIndex = Math.min(root.sceneKeyframeIndex, frames.length - 1)
+        root.markSceneDirty()
+    }
+
+    function setSceneDuration(value) {
+        if (!root.sceneDraft.timeline) return
+        const timeline = root.sceneDraft.timeline
+        const oldDuration = Number(timeline.duration) || 5000
+        const duration = Math.max(100, Math.round(Number(value) || oldDuration))
+        if (duration === oldDuration) return
+        const ratio = duration / oldDuration
+        timeline.duration = duration
+        const frames = root.sceneFrames()
+        for (let i = 0; i < frames.length; i++)
+            frames[i].time = Math.max(0, Math.min(duration, Math.round(frames[i].time * ratio)))
+        root.markSceneDirty()
+    }
+
+    function setSceneEndMode(index) {
+        const modes = ["hold", "repeat", "pingpong"]
+        if (index < 0 || index >= modes.length) return
+        if (!root.sceneDraft.playback) root.sceneDraft.playback = {}
+        root.sceneDraft.playback.end_mode = modes[index]
+        root.sceneDraft.playback.repeat = modes[index] === "repeat"
+        root.markSceneDirty()
+    }
+
+    function setSceneKeyframeTime(value) {
+        const frames = root.sceneFrames()
+        if (root.sceneKeyframeIndex < 0 || root.sceneKeyframeIndex >= frames.length) return
+        const id = frames[root.sceneKeyframeIndex].id
+        const duration = Number(root.sceneDraft.timeline.duration) || 5000
+        frames[root.sceneKeyframeIndex].time = Math.max(0, Math.min(duration, Math.round(Number(value) || 0)))
+        frames.sort(function(a, b) { return a.time - b.time })
+        root.sceneKeyframeIndex = root.sceneKeyframeIndexById(id)
+        root.markSceneDirty()
+    }
+
+    function selectScene(index) {
+        root.sceneIndex = index
+        root.editingSceneName = false
+        root.sceneNameError = false
+        root.loadSceneDraft()
+    }
+
+    function refreshScenes() {
+        if (!backend) { root.scenes = []; return }
+        root.scenes = backend.scenesList
+        if (root.sceneIndex >= root.scenes.length)
+            root.sceneIndex = root.scenes.length - 1
+        if (root.sceneIndex < 0 && root.scenes.length > 0)
+            root.sceneIndex = 0
+        root.refreshSceneTargets()
+        if (root.sceneManagerMode && root.sceneDraft.id &&
+                !root.scenes.some(function(s) { return s.id === root.sceneDraft.id }))
+            root.loadSceneDraft()
+    }
+
+    function refreshActiveScenes() {
+        root.activeSceneIds = backend ? backend.activeSceneIds : []
+    }
+
+    function openSceneManager() {
+        root.sceneManagerMode = true
+        root.settingsMode = true
+        root.editingSceneName = false
+        root.sceneNameError = false
+        root.sceneIndex = -1
+        root.sceneDraft = ({})
+        root.refreshScenes()
+        root.loadSceneDraft()
+        root.refreshActiveScenes()
+    }
+
+    function closeSceneManager() {
+        root.sceneManagerMode = false
+        root.settingsMode = false
+        root.editingSceneName = false
+        root.sceneNameError = false
+        root.sceneDraft = ({})
+        root.sceneDirty = false
+    }
+
+    function createScene() {
+        if (!backend) return
+        const index = backend.createScene()
+        root.refreshScenes()
+        if (index >= 0) root.sceneIndex = index
+        root.loadSceneDraft()
+        root.editingSceneName = false
+        root.sceneNameError = false
+    }
+
+    function renameCurrentScene(name) {
+        const trimmed = (name || "").trim()
+        if (!trimmed) {
+            root.sceneNameError = true
+            return false
+        }
+        if (!backend || !backend.renameScene(root.sceneIndex, trimmed))
+            return false
+        root.sceneNameError = false
+        root.editingSceneName = false
+        root.refreshScenes()
+        root.sceneDraft.name = trimmed
+        return true
+    }
+
+    function saveCurrentScene() {
+        if (!backend || !root.sceneDraft.id) return false
+        const ok = backend.updateScene(root.sceneDraft.id, root.sceneDraft)
+        if (ok) {
+            root.sceneDirty = false
+            root.refreshScenes()
+            root.loadSceneDraft()
+        }
+        return ok
+    }
+
+    function applyCurrentScene() {
+        if (!root.saveCurrentScene()) return false
+        const ok = backend.applyScene(root.sceneDraft.id)
+        root.refreshActiveScenes()
+        return ok
+    }
+
+    function stopCurrentScene() {
+        if (!backend || !root.sceneDraft.id) return false
+        const ok = backend.stopScene(root.sceneDraft.id)
+        root.refreshActiveScenes()
+        return ok
+    }
+
+    function sceneIsActive(id) {
+        return root.activeSceneIds.indexOf(id) >= 0
+    }
+
+    function currentScene() {
+        if (root.sceneIndex < 0 || root.sceneIndex >= root.scenes.length) return null
+        return root.scenes[root.sceneIndex]
+    }
+
     Connections {
         target: backend ? backend.bulbsModel : null
-        function onDataChanged() { root.recountOnline(); if (root.tab === "rooms") root.updateRoomWheel() }
+        function onDataChanged() { root.recountOnline(); root.refreshSceneTargets(); if (root.tab === "rooms") root.updateRoomWheel() }
         function onModelReset() {
             if (backend && root.current >= backend.bulbsModel.rowCount())
                 root.current = backend.bulbsModel.rowCount() - 1
             root.recountOnline()
+            root.refreshSceneTargets()
         }
-        function onRowsRemoved() { root.recountOnline() }
+        function onRowsRemoved() { root.recountOnline(); root.refreshSceneTargets() }
     }
     Connections {
         target: backend
         function onStatusMessage(m) { root.status = m }
         function onScanFinished() { root.refreshInfo() }
-        function onRoomsChanged() { root.refreshRooms() }
+        function onRoomsChanged() { root.refreshRooms(); root.refreshSceneTargets() }
+        function onScenesChanged() { root.refreshScenes() }
+        function onSceneRuntimeChanged() { root.refreshActiveScenes() }
         function onLanguageChanged() { root.langVersion++ }
         function onProvAps(list) { provDialog.aps = list }
         function onProvLog(s) { provDialog.log += s + "\n" }
@@ -284,6 +614,7 @@ ApplicationWindow {
                         required property string name
                         required property string host
                         required property bool online
+                        required property bool pending
                         required property bool power
                         required property int bright
                         required property string hex
@@ -320,7 +651,7 @@ ApplicationWindow {
                                 // clic sur la pastille = toggle on/off de la lampe
                                 MouseArea {
                                     anchors.fill: parent
-                                    enabled: online
+                                    enabled: online && !pending
                                     onClicked: backend.togglePower(del.backendRow)
                                 }
                             }
@@ -428,6 +759,13 @@ ApplicationWindow {
 
                 Button {
                     Layout.fillWidth: true
+                    visible: !root.settingsMode && root.tab === "rooms"
+                    text: tr("scene_manager")
+                    onClicked: root.openSceneManager()
+                }
+
+                Button {
+                    Layout.fillWidth: true
                     visible: !root.settingsMode && root.tab === "bulbs"
                     text: tr("add_lamp")
                     onClicked: provDialog.open()
@@ -438,7 +776,7 @@ ApplicationWindow {
                     id: catList
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    visible: root.settingsMode
+                    visible: root.settingsMode && !root.sceneManagerMode
                     clip: true
                     model: root.settingsCategories
                     currentIndex: root.settingsCatIndex
@@ -454,11 +792,66 @@ ApplicationWindow {
                     }
                 }
 
+                // ----- liste des scenes (Scene manager) -----
+                ListView {
+                    id: scenesList
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    visible: root.sceneManagerMode
+                    clip: true
+                    model: root.scenes
+                    currentIndex: root.sceneIndex
+                    delegate: Rectangle {
+                        id: sceneDel
+                        required property int index
+                        required property string id
+                        required property string name
+                        width: scenesList.width - 12
+                        height: 58
+                        radius: 8
+                        color: root.sceneIndex === index ? "#2b3a55" : (index % 2 ? "#1a1d24" : "#171a21")
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: root.selectScene(sceneDel.index)
+                        }
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            spacing: 2
+                            Label {
+                                text: (root.sceneIsActive(id) ? "● " : "") + name
+                                color: root.sceneIsActive(id) ? "#7ee2a8" : "#eeeeee"
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                                verticalAlignment: Text.AlignVCenter
+                                Layout.fillHeight: true
+                            }
+                        }
+                    }
+                    Label {
+                        visible: scenesList.count === 0
+                        anchors.centerIn: parent
+                        text: tr("no_scenes")
+                        horizontalAlignment: Text.AlignHCenter
+                        color: "#8fa3bf"
+                    }
+                }
+
+                Button {
+                    Layout.fillWidth: true
+                    visible: root.sceneManagerMode
+                    text: tr("new_scene")
+                    onClicked: root.createScene()
+                }
+
                 // ----- bouton settings en bas à gauche -----
                 Button {
                     Layout.fillWidth: true
                     text: root.settingsMode ? tr("back") : tr("settings")
-                    onClicked: root.settingsMode = !root.settingsMode
+                    onClicked: {
+                        if (root.sceneManagerMode) root.closeSceneManager()
+                        else root.settingsMode = !root.settingsMode
+                    }
                 }
             }
         }
@@ -535,6 +928,8 @@ ApplicationWindow {
                     Label { text: root.info.power ? tr("on") : tr("off"); color: root.info.power ? "#7ee2a8" : "#8fa3bf"; font.bold: true }
                     Switch {
                         id: powerSwitch
+                        // Anti-reclick ciblé : les autres contrôles restent actifs.
+                        enabled: !root.info.pending
                         onToggled: if (!root._syncing) backend.setPower(root.current, checked)
                     }
                 }
@@ -803,6 +1198,450 @@ ApplicationWindow {
             }
         }
 
+        // ---------- panneau d'édition d'une scene ----------
+        Rectangle {
+            id: scenePane
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            color: "#171a21"
+            radius: 10
+            visible: root.sceneManagerMode
+            property var scene: root.sceneIndex >= 0 && root.sceneIndex < root.scenes.length
+                                ? root.scenes[root.sceneIndex] : null
+
+            ScrollView {
+                id: sceneScroll
+                anchors.fill: parent
+                anchors.margins: 18
+                anchors.bottomMargin: 70
+                clip: true
+                contentWidth: availableWidth
+
+                ColumnLayout {
+                    width: sceneScroll.availableWidth
+                    spacing: 10
+                    visible: scenePane.scene !== null
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Item {
+                            id: sceneNameArea
+                            height: 30
+                            Layout.preferredWidth: Math.min(Math.max(0, scenePane.width - 80),
+                                                           Math.max(120, sceneNameLbl.implicitWidth))
+                            Layout.maximumWidth: Math.max(0, scenePane.width - 80)
+                            clip: true
+                            Label {
+                                id: sceneNameLbl
+                                visible: !root.editingSceneName
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Math.min(implicitWidth, parent.width)
+                                text: scenePane.scene ? scenePane.scene.name : ""
+                                font.pixelSize: 24; font.bold: true; color: "#f5f5f5"
+                                elide: Text.ElideRight
+                            }
+                            TextField {
+                                id: sceneNameEditor
+                                visible: root.editingSceneName
+                                anchors.fill: parent
+                                font.pixelSize: 18
+                                onTextChanged: root.sceneNameError = false
+                                onAccepted: root.renameCurrentScene(text)
+                                Keys.onEscapePressed: {
+                                    root.editingSceneName = false
+                                    root.sceneNameError = false
+                                }
+                                onActiveFocusChanged: {
+                                    if (!activeFocus) {
+                                        root.editingSceneName = false
+                                        root.sceneNameError = false
+                                    }
+                                }
+                            }
+                        }
+                        Button {
+                            text: "✏️"
+                            flat: true
+                            Layout.preferredWidth: 32
+                            Layout.preferredHeight: 28
+                            ToolTip.text: tr("rename")
+                            ToolTip.visible: hovered
+                            onClicked: {
+                                if (scenePane.scene) {
+                                    sceneNameEditor.text = scenePane.scene.name
+                                    root.editingSceneName = true
+                                    root.sceneNameError = false
+                                    sceneNameEditor.forceActiveFocus()
+                                    sceneNameEditor.selectAll()
+                                }
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+
+                    Label {
+                        visible: root.sceneNameError
+                        Layout.fillWidth: true
+                        text: tr("scene_name_required")
+                        color: "#e06060"
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Label { text: tr("scene_target"); color: "#c8cfdb" }
+                        ComboBox {
+                            id: sceneTargetCombo
+                            Layout.fillWidth: true
+                            model: root.sceneTargets
+                            textRole: "label"
+                            currentIndex: root.sceneTargetIndex
+                            onActivated: {
+                                if (!root.sceneSyncing && index >= 0 && index < root.sceneTargets.length) {
+                                    const target = root.sceneTargets[index]
+                                    root.sceneDraft.target = {type: target.type, id: target.id}
+                                    root.sceneTargetIndex = index
+                                    root.markSceneDirty()
+                                }
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Label { text: tr("scene_mode"); color: "#c8cfdb" }
+                        ComboBox {
+                            id: sceneModeCombo
+                            model: [tr("mode_simple"), tr("mode_timed")]
+                            currentIndex: root.sceneDraft.mode === "timed" ? 1 : 0
+                            onActivated: {
+                                if (!root.sceneSyncing)
+                                    root.setSceneMode(index === 1 ? "timed" : "simple")
+                            }
+                        }
+                        Label {
+                            text: tr("mode_music") + " · " + tr("soon")
+                            visible: scenePane.width >= 520
+                            color: "#667085"
+                            font.pixelSize: 11
+                            enabled: false
+                        }
+                        Label {
+                            text: root.sceneIsActive(root.sceneDraft.id) ? "● " + tr("scene_active") : ""
+                            color: "#7ee2a8"
+                            font.pixelSize: 12
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        visible: root.sceneDraft.mode === "timed"
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Label { text: tr("timeline_duration"); color: "#c8cfdb" }
+                            SpinBox {
+                                id: sceneDurationSpin
+                                from: 100; to: 3600000; stepSize: 100
+                                value: root.sceneDraft.timeline ? root.sceneDraft.timeline.duration : 5000
+                                onValueModified: root.setSceneDuration(value)
+                            }
+                            Label { text: "ms"; color: "#8fa3bf" }
+                            Item { Layout.fillWidth: true }
+                            Label { text: tr("timeline_end"); color: "#c8cfdb" }
+                            ComboBox {
+                                id: sceneEndModeCombo
+                                model: [tr("end_hold"), tr("end_repeat"), tr("end_pingpong")]
+                                currentIndex: root.sceneDraft.playback && root.sceneDraft.playback.end_mode === "repeat" ? 1 :
+                                              (root.sceneDraft.playback && root.sceneDraft.playback.end_mode === "pingpong" ? 2 : 0)
+                                onActivated: if (!root.sceneSyncing) root.setSceneEndMode(index)
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label { text: tr("keyframes"); color: "#c8cfdb" }
+                            Item { Layout.fillWidth: true }
+                            Button {
+                                text: scenePane.width < 560 ? "＋" : tr("add_keyframe")
+                                ToolTip.text: tr("add_keyframe")
+                                ToolTip.visible: hovered
+                                onClicked: root.addSceneKeyframe()
+                            }
+                            Button {
+                                text: scenePane.width < 560 ? "−" : tr("remove_keyframe")
+                                ToolTip.text: tr("remove_keyframe")
+                                ToolTip.visible: hovered
+                                enabled: root.sceneFrames().length > 1
+                                onClicked: root.removeSceneKeyframe()
+                            }
+                        }
+
+                        Rectangle {
+                            id: sceneTimelineTrack
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 58
+                            color: "#10131a"
+                            radius: 6
+                            clip: true
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.margins: 12
+                                height: 2
+                                color: "#3b4252"
+                            }
+                            Repeater {
+                                model: root.sceneFrames()
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    required property int index
+                                    width: 14; height: 14; radius: 7
+                                    x: Math.max(0, Math.min(sceneTimelineTrack.width - width - 12,
+                                          12 + (Number(modelData.time) || 0) / Math.max(1, Number(root.sceneDraft.timeline ? root.sceneDraft.timeline.duration : 5000) || 5000) * (sceneTimelineTrack.width - 24 - width)))
+                                    y: (sceneTimelineTrack.height - height) / 2 - 7
+                                    color: root.sceneKeyframeIndex === index ? "#FFE135" :
+                                           (modelData.color && modelData.color.mode === "rgb" ? modelData.color.value : "#F4D35E")
+                                    border.color: root.sceneKeyframeIndex === index ? "#FFFFFF" : "#0A0C10"
+                                    border.width: 2
+                                    MouseArea { anchors.fill: parent; onClicked: root.selectSceneKeyframe(index) }
+                                }
+                            }
+                            Label {
+                                anchors.left: parent.left; anchors.bottom: parent.bottom
+                                anchors.margins: 5
+                                width: Math.min(implicitWidth, parent.width * 0.25)
+                                text: "0 ms"; color: "#667085"; font.pixelSize: 10
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                anchors.right: parent.right; anchors.bottom: parent.bottom
+                                anchors.margins: 5
+                                width: Math.min(implicitWidth, parent.width * 0.35)
+                                text: (root.sceneDraft.timeline ? root.sceneDraft.timeline.duration : 5000) + " ms"
+                                color: "#667085"; font.pixelSize: 10
+                                elide: Text.ElideRight
+                                horizontalAlignment: Text.AlignRight
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Label {
+                                text: scenePane.width < 560 ? "#" + (root.sceneKeyframeIndex + 1) :
+                                      tr("keyframe_selected") + " " + (root.sceneKeyframeIndex + 1)
+                                color: "#c8cfdb"
+                            }
+                            Item { Layout.fillWidth: true }
+                            Label {
+                                text: tr("keyframe_time")
+                                visible: scenePane.width >= 560
+                                color: "#c8cfdb"
+                            }
+                            SpinBox {
+                                id: sceneKeyframeTimeSpin
+                                from: 0
+                                to: root.sceneDraft.timeline ? root.sceneDraft.timeline.duration : 5000
+                                stepSize: 100
+                                value: root.sceneEditState.time !== undefined ? root.sceneEditState.time : 0
+                                onValueModified: root.setSceneKeyframeTime(value)
+                            }
+                            Label { text: "ms"; color: "#8fa3bf" }
+                        }
+
+                        Repeater {
+                            model: root.sceneFrames()
+                            delegate: Rectangle {
+                                required property var modelData
+                                required property int index
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 30
+                                radius: 5
+                                clip: true
+                                color: root.sceneKeyframeIndex === index ? "#2b3a55" : "#1a1d24"
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 7
+                                    spacing: 8
+                                    clip: true
+                                    Rectangle {
+                                        width: 12; height: 12; radius: 6
+                                        color: modelData.color && modelData.color.mode === "rgb" ? modelData.color.value : "#F4D35E"
+                                    }
+                                    Label {
+                                        text: "#" + (index + 1) + " · " + (Number(modelData.time) || 0) + " ms"
+                                        color: "#eeeeee"
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        text: (Number(modelData.brightness) || 0) + " %"
+                                        color: "#8fa3bf"
+                                        Layout.preferredWidth: 42
+                                        Layout.maximumWidth: 42
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                                MouseArea { anchors.fill: parent; onClicked: root.selectSceneKeyframe(index) }
+                            }
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        visible: root.sceneDraft.mode !== "timed" || root.sceneFrames().length > 0
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label { text: tr("scene_power"); color: "#c8cfdb" }
+                            Item { Layout.fillWidth: true }
+                            Switch {
+                                id: scenePowerSwitch
+                                checked: root.sceneEditState.on !== undefined ? root.sceneEditState.on : true
+                                onToggled: {
+                                    if (!root.sceneSyncing)
+                                        root.updateSceneEdit("on", checked)
+                                }
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label { text: tr("brightness"); color: "#c8cfdb" }
+                                Item { Layout.fillWidth: true }
+                                Label {
+                                    text: Math.round(sceneBrightnessSlider.value) + " %"
+                                    color: "#8fa3bf"
+                                }
+                            }
+                            Slider {
+                                id: sceneBrightnessSlider
+                                Layout.fillWidth: true
+                                from: 1; to: 100; stepSize: 1
+                                value: root.sceneEditState.brightness !== undefined ? root.sceneEditState.brightness : 100
+                                onMoved: {
+                                    if (!root.sceneSyncing)
+                                        root.updateSceneEdit("brightness", Math.round(value))
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Label { text: tr("scene_color"); color: "#c8cfdb" }
+                            ComboBox {
+                                id: sceneColorMode
+                                model: [tr("mode_rgb"), tr("mode_ct")]
+                                currentIndex: root.sceneEditState.color && root.sceneEditState.color.mode === "ct" ? 1 : 0
+                                onActivated: {
+                                    if (!root.sceneSyncing) {
+                                        root.updateSceneEdit("color", index === 1
+                                                ? {mode: "ct", value: 4000}
+                                                : {mode: "rgb", value: root.sceneWheelColor})
+                                    }
+                                }
+                            }
+                            Item { Layout.fillWidth: true }
+                        }
+
+                        ColorWheel {
+                            id: sceneWheel
+                            Layout.preferredWidth: Math.min(170, scenePane.width * 0.3)
+                            Layout.preferredHeight: Layout.preferredWidth
+                            Layout.alignment: Qt.AlignHCenter
+                            visible: !!root.sceneEditState.color && root.sceneEditState.color.mode !== "ct"
+                            centerColor: root.sceneWheelColor
+                            onColorPicked: (h, s) => {
+                                if (root.sceneSyncing) return
+                                const hex = root.hsvToHex(h, s, 1.0)
+                                root.sceneWheelColor = hex
+                                root.updateSceneEdit("color", {mode: "rgb", value: hex})
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
+                            visible: !!root.sceneEditState.color && root.sceneEditState.color.mode === "ct"
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label { text: tr("temp"); color: "#c8cfdb" }
+                                Item { Layout.fillWidth: true }
+                                Label {
+                                    text: Math.round(sceneCtSlider.value) + " K"
+                                    color: "#8fa3bf"
+                                }
+                            }
+                            Slider {
+                                id: sceneCtSlider
+                                Layout.fillWidth: true
+                                from: 1700; to: 6500; stepSize: 50
+                                value: root.sceneEditState.color && root.sceneEditState.color.mode === "ct" ? root.sceneEditState.color.value : 4000
+                                onMoved: {
+                                    if (!root.sceneSyncing)
+                                        root.updateSceneEdit("color", {mode: "ct", value: Math.round(value)})
+                                }
+                            }
+                        }
+
+                    }
+
+                    Item { Layout.fillHeight: true }
+                }
+            }
+
+            RowLayout {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.leftMargin: 18
+                anchors.rightMargin: 18
+                anchors.bottomMargin: 18
+                height: 40
+                spacing: 8
+                visible: scenePane.scene !== null
+                Button {
+                    text: tr("scene_save")
+                    enabled: root.sceneDirty
+                    onClicked: root.saveCurrentScene()
+                }
+                Button {
+                    text: tr("scene_apply")
+                    highlighted: true
+                    onClicked: root.applyCurrentScene()
+                }
+                Button {
+                    text: tr("scene_stop")
+                    visible: root.sceneIsActive(root.sceneDraft.id)
+                    onClicked: root.stopCurrentScene()
+                }
+                Item { Layout.fillWidth: true }
+            }
+
+            Label {
+                anchors.centerIn: parent
+                visible: scenePane.scene === null
+                text: tr("no_scenes")
+                horizontalAlignment: Text.AlignHCenter
+                color: "#8fa3bf"
+            }
+        }
+
         // ---------- panneau settings ----------
         Rectangle {
             id: settingsPane
@@ -810,7 +1649,7 @@ ApplicationWindow {
             Layout.fillHeight: true
             color: "#171a21"
             radius: 10
-            visible: root.settingsMode
+            visible: root.settingsMode && !root.sceneManagerMode
 
             ColumnLayout {
                 anchors.fill: parent
@@ -835,11 +1674,67 @@ ApplicationWindow {
                     Item { Layout.fillWidth: true }
                 }
 
+                // ---- catégorie Advanced ----
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 14
+                    visible: root.settingsCatIndex === 1
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        Label { text: tr("effect"); color: "#c8cfdb" }
+                        ComboBox {
+                            id: effectCombo
+                            objectName: "effectCombo"
+                            model: [tr("effect_smooth"), tr("effect_sudden")]
+                            currentIndex: backend && backend.effect === "sudden" ? 1 : 0
+                            onActivated: (index) => {
+                                if (backend) backend.setEffect(index === 1 ? "sudden" : "smooth")
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label { text: tr("duration"); color: "#c8cfdb" }
+                            Item { Layout.fillWidth: true }
+                            Label {
+                                text: Math.round(advancedDurationSlider.value) + " ms"
+                                color: "#8fa3bf"
+                            }
+                        }
+                        Slider {
+                            id: advancedDurationSlider
+                            objectName: "advancedDurationSlider"
+                            Layout.fillWidth: true
+                            from: 100
+                            to: 1000
+                            stepSize: 50
+                            value: backend ? backend.duration : 400
+                            onMoved: if (!pressed && backend) backend.setDuration(Math.round(value))
+                            onPressedChanged: if (!pressed && backend) backend.setDuration(Math.round(value))
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: tr("advanced_effect_hint")
+                        wrapMode: Text.WordWrap
+                        color: "#8fa3bf"
+                        font.pixelSize: 12
+                    }
+                }
+
                 // ---- catégorie À propos ----
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 10
-                    visible: root.settingsCatIndex === 1
+                    visible: root.settingsCatIndex === 2
                     Image {
                         source: appIcon
                         Layout.preferredWidth: 64
@@ -1104,5 +1999,5 @@ ApplicationWindow {
 
     }
 
-    Component.onCompleted: { root.refreshRooms(); if (backend) root.quickColors = backend.quickColors() }
+    Component.onCompleted: { root.refreshRooms(); root.refreshScenes(); if (backend) root.quickColors = backend.quickColors() }
 }

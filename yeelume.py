@@ -12,13 +12,31 @@ Protocole "Yeelight WiFi LED" :
 Spec : https://www.yeelight.com/download/Yeelight_Inter-Operation_Spec.pdf
 """
 import concurrent.futures
+from contextlib import contextmanager
+import contextvars
 import ipaddress
 import json
 import os
 import socket
 import threading
+import time
+import uuid
+from urllib.parse import urlparse
 
 DEFAULT_PORT = 55443
+SSDP_PORT = 1982
+SSDP_GROUP = "239.255.255.250"
+try:
+    SSDP_TIMEOUT = max(0.0, float(os.environ.get("YEELUME_SSDP_TIMEOUT", "1")))
+except ValueError:
+    SSDP_TIMEOUT = 1.0
+# Une commande par seconde et par lampe (60/min), pas une enveloppe à consommer.
+# 0 désactive l'attente, uniquement pour les tests ou un usage explicitement configuré.
+try:
+    COMMAND_INTERVAL_SECONDS = max(0.0, float(os.environ.get(
+        "YEELUME_COMMAND_INTERVAL_SECONDS", "1")))
+except ValueError:
+    COMMAND_INTERVAL_SECONDS = 1.0
 
 
 def _default_config_dir():
@@ -92,8 +110,9 @@ def kelvin_to_rgb(k):
     return (max(0, min(255, int(r))), max(0, min(255, int(g))), max(0, min(255, int(b))))
 
 DEFAULT_CONFIG = {
-    "bulbs": [],            # [{"ip": "192.168.1.40", "name": "Chambre"}]
+    "bulbs": [],            # [{"ip", "id" local, "yeelight_id" SSDP, "name"}]
     "rooms": [],            # [{"name": "Salon", "bulbs": ["192.168.1.40", ...]}]
+    "scenes": [],           # [{"name": "New scene", ...}] — future actions de scene
     "subnets": "auto",      # "auto" ou ["192.168.1.0/24", ...]
     "effect": "smooth",     # smooth | sudden
     "duration": 400,        # ms pour les transitions "smooth"
@@ -101,18 +120,338 @@ DEFAULT_CONFIG = {
 }
 
 
+SCENE_VERSION = 2
+
+
+def new_id(prefix):
+    """Identifiant opaque local pour une scene, une room ou une lampe."""
+    return f"{prefix}_{uuid.uuid4().hex}"
+
+
+def normalize_yeelight_id(value):
+    """Normalise l'ID matériel SSDP sans confondre avec l'ID local YeeLume."""
+    value = str(value or "").strip().lower()
+    if not value:
+        return None
+    if value.startswith("0x"):
+        return value
+    # Certains firmwares peuvent omettre le préfixe ; conserver les zéros.
+    if all(c in "0123456789abcdef" for c in value):
+        return "0x" + value
+    return value
+
+
+def _config_int(value, default):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _config_bool(value, default=False):
+    if value is None:
+        return default
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "on", "yes")
+    return bool(value)
+
+
+def _normalize_color(color):
+    if isinstance(color, str):
+        color = {"mode": "rgb", "value": color}
+    if not isinstance(color, dict):
+        color = {}
+    if color.get("mode") == "ct":
+        return {"mode": "ct", "value": max(1700, min(6500, _config_int(color.get("value"), 4000)))}
+    value = color.get("value", "#FFFFFF")
+    if isinstance(value, int):
+        value = f"#{value:06X}"
+    value = str(value)
+    if not value.startswith("#"):
+        value = "#" + value
+    try:
+        value = f"#{int(value.lstrip('#'), 16):06X}"
+    except ValueError:
+        value = "#FFFFFF"
+    return {"mode": "rgb", "value": value.upper()}
+
+
+def normalize_scene(scene, index=0, rooms=None, bulbs=None):
+    """Normalise une scene sans supprimer les champs des modes futurs."""
+    rooms = rooms or []
+    bulbs = bulbs or []
+    s = dict(scene) if isinstance(scene, dict) else {}
+    name = str(s.get("name") or "New scene").strip() or "New scene"
+    s["name"] = name
+    s["id"] = str(s.get("id") or f"scene:{name}")
+    version = _config_int(s.get("version"), SCENE_VERSION)
+    s["mode"] = str(s.get("mode") or "simple")
+
+    target = s.get("target")
+    if isinstance(target, str):
+        # Les premières versions pouvaient stocker directement un nom de room
+        # ou une IP. On détecte les deux avant de converger vers un ID opaque.
+        legacy_id = target
+        if any(legacy_id in (r.get("id"), r.get("name")) for r in rooms):
+            target = {"type": "room", "id": legacy_id}
+        elif any(legacy_id in (b.get("id"), b.get("ip")) for b in bulbs):
+            target = {"type": "light", "id": legacy_id}
+        else:
+            target = {"type": "room" if rooms else "light", "id": legacy_id}
+    target = dict(target) if isinstance(target, dict) else {}
+    target_type = target.get("type") or (
+        "light" if target.get("host") or target.get("ip") else ("room" if rooms else "light"))
+    target_id = (target.get("id") or target.get("name") or
+                 target.get("host") or target.get("ip") or "")
+    # MIGRATION : accepter les anciens targets basés sur un nom ou une IP.
+    if target_type == "room":
+        for room in rooms:
+            if target_id in (room.get("id"), room.get("name")):
+                target_id = room.get("id") or room.get("name")
+                break
+    elif target_type == "light":
+        for bulb in bulbs:
+            if target_id in (bulb.get("id"), bulb.get("ip"), bulb.get("yeelight_id")):
+                target_id = bulb.get("id") or bulb.get("ip")
+                break
+    if not target_id:
+        if target_type == "room" and rooms:
+            target_id = rooms[0].get("id") or rooms[0].get("name", "")
+        elif bulbs:
+            target_type = "light"
+            target_id = bulbs[0].get("id") or bulbs[0].get("ip", "")
+    target["type"] = target_type
+    target["id"] = target_id
+    target.pop("name", None)
+    target.pop("host", None)
+    target.pop("ip", None)
+    s["target"] = target
+
+    raw_simple = s.get("simple")
+    simple = dict(raw_simple) if isinstance(raw_simple, dict) else {}
+    simple["on"] = _config_bool(simple.get("on"), True)
+    simple["color"] = _normalize_color(simple.get("color"))
+    simple["brightness"] = max(1, min(100, _config_int(simple.get("brightness"), 100)))
+    s["simple"] = simple
+
+    # Timeline v2 : une seule piste, des états clés en millisecondes. Les IDs
+    # par défaut sont déterministes pour ne pas réécrire la config à chaque load.
+    raw_timeline = s.get("timeline")
+    if not isinstance(raw_timeline, dict):
+        raw_timeline = s.get("timed") if isinstance(s.get("timed"), dict) else {}
+    timeline = dict(raw_timeline)
+    duration = max(100, min(3600000, _config_int(timeline.get("duration"), 5000)))
+    timeline["duration"] = duration
+    raw_frames = timeline.get("keyframes", timeline.get("frames"))
+    if not isinstance(raw_frames, (list, tuple)) or not raw_frames:
+        raw_frames = [
+            {"time": 0, "on": simple["on"], "brightness": simple["brightness"],
+             "color": simple["color"]},
+            {"time": duration, "on": simple["on"], "brightness": simple["brightness"],
+             "color": simple["color"]},
+        ]
+    frames = []
+    used_frame_ids = set()
+    for i, raw in enumerate(raw_frames):
+        frame = dict(raw) if isinstance(raw, dict) else {}
+        default_time = round(duration * i / max(1, len(raw_frames) - 1))
+        frame_id = str(frame.get("id") or f"{s['id']}:kf:{i}")
+        if frame_id in used_frame_ids:
+            frame_id = f"{frame_id}:{i}"
+        used_frame_ids.add(frame_id)
+        frame["id"] = frame_id
+        frame["time"] = max(0, min(duration, _config_int(frame.get("time"), default_time)))
+        frame["on"] = _config_bool(frame.get("on"), simple["on"])
+        frame["brightness"] = max(1, min(100, _config_int(frame.get("brightness"), simple["brightness"])))
+        frame["color"] = _normalize_color(frame.get("color") or simple["color"])
+        frames.append(frame)
+    frames.sort(key=lambda frame: frame["time"])
+    timeline["keyframes"] = frames
+    s["timeline"] = timeline
+
+    raw_playback = s.get("playback")
+    playback = dict(raw_playback) if isinstance(raw_playback, dict) else {}
+    playback["on_manual"] = playback.get("on_manual", "stop")
+    legacy_repeat = _config_bool(playback.get("repeat"), False)
+    if playback.get("end_mode") not in ("hold", "repeat", "pingpong"):
+        playback["end_mode"] = "repeat" if legacy_repeat else "hold"
+    # Ancien champ conservé comme miroir pour les configs v1.
+    playback["repeat"] = playback["end_mode"] == "repeat"
+    s["playback"] = playback
+    s["version"] = max(version, SCENE_VERSION)
+    return s
+
+
+def normalize_config(cfg):
+    """Ajoute les IDs et les défauts de scenes, y compris aux vieux configs."""
+    out = dict(cfg)
+    bulbs = []
+    for i, raw in enumerate(cfg.get("bulbs") or []):
+        bulb = dict(raw) if isinstance(raw, dict) else {"ip": str(raw)}
+        bulb["id"] = str(bulb.get("id") or f"bulb:{bulb.get('ip', i)}")
+        # ID matériel SSDP, distinct de l'ID local utilisé par les scenes.
+        yeelight_id = normalize_yeelight_id(bulb.get("yeelight_id"))
+        if yeelight_id:
+            bulb["yeelight_id"] = yeelight_id
+        else:
+            bulb.pop("yeelight_id", None)
+        bulbs.append(bulb)
+    rooms = []
+    for i, raw in enumerate(cfg.get("rooms") or []):
+        room = dict(raw) if isinstance(raw, dict) else {"name": str(raw)}
+        room["id"] = str(room.get("id") or f"room:{room.get('name', i)}")
+        room["bulbs"] = list(room.get("bulbs") or [])
+        rooms.append(room)
+    scenes = []
+    used_ids = set()
+    for i, raw in enumerate(cfg.get("scenes") or []):
+        scene = normalize_scene(raw, i, rooms, bulbs)
+        if scene["id"] in used_ids:
+            scene["id"] = f"{scene['id']}:{i}"
+        used_ids.add(scene["id"])
+        scenes.append(scene)
+    out["bulbs"] = bulbs
+    out["rooms"] = rooms
+    out["scenes"] = scenes
+    return out
+
+
 class BulbError(Exception):
     pass
+
+
+class CommandSuperseded(BulbError):
+    """Une commande en attente a été remplacée par une plus récente."""
+
+
+_CALL_CANCEL_CHECK = contextvars.ContextVar("yeelume_call_cancel_check", default=None)
+_CALL_BACKGROUND = contextvars.ContextVar("yeelume_call_background", default=False)
+
+
+@contextmanager
+def call_background():
+    """Marque une lecture/sonde qui doit céder la place aux commandes user."""
+    token = _CALL_BACKGROUND.set(True)
+    try:
+        yield
+    finally:
+        _CALL_BACKGROUND.reset(token)
+
+
+@contextmanager
+def call_cancellation(check):
+    """Contexte worker : annule un appel si `check()` devient faux."""
+    token = _CALL_CANCEL_CHECK.set(check)
+    try:
+        yield
+    finally:
+        _CALL_CANCEL_CHECK.reset(token)
+
+
+class CommandRateLimiter:
+    """Espace les envois JSON-RPC d'une lampe et ne garde que le dernier en attente.
+
+    Le premier appel est immédiat. Ensuite, deux envois sont séparés par
+    ``interval`` secondes. Si plusieurs appels attendent le même créneau, seul
+    le plus récent est conservé ; les autres lèvent :class:`CommandSuperseded`.
+    L'attente reste dans le thread appelant (un worker pour l'app QML), jamais
+    dans la boucle Qt. Une commande dont le créneau est déjà attribué ou qui
+    est partie n'est pas rappelée. Avec ``replace=False`` (lectures/sondes de
+    fond), l'appel cède s'il existe déjà une commande en attente ; une
+    commande utilisateur normale pourra toujours remplacer cette sonde.
+    """
+
+    def __init__(self, interval=COMMAND_INTERVAL_SECONDS, clock=None):
+        self.interval = max(0.0, float(interval))
+        self._clock = clock or time.monotonic
+        self._condition = threading.Condition()
+        self._next_send = 0.0
+        self._ticket = 0
+        self._waiter = None       # ticket du seul appel en attente autorisé
+
+    def acquire(self, cancel_check=None, replace=True):
+        """Réserve un créneau, False si annulé, ou lève CommandSuperseded.
+
+        ``replace=False`` est réservé aux tâches de fond : elles ne remplacent
+        jamais une commande qui attend déjà.
+        """
+        if self.interval <= 0:
+            return cancel_check is None or bool(cancel_check())
+        with self._condition:
+            # Un worker annulé ne doit jamais évincer la commande valide en attente.
+            if cancel_check is not None and not cancel_check():
+                return False
+            if not replace and self._waiter is not None:
+                raise CommandSuperseded("tâche de fond différée")
+            self._ticket += 1
+            ticket = self._ticket
+            # Une nouvelle arrivée remplace immédiatement l'ancienne commande en attente.
+            self._waiter = ticket
+            self._condition.notify_all()
+            while True:
+                if cancel_check is not None and not cancel_check():
+                    if self._waiter == ticket:
+                        self._waiter = None
+                    self._condition.notify_all()
+                    return False
+                if self._waiter != ticket:
+                    raise CommandSuperseded("commande remplacée par une plus récente")
+                now = self._clock()
+                if now >= self._next_send:
+                    self._next_send = now + self.interval
+                    self._waiter = None
+                    self._condition.notify_all()
+                    return True
+                wait = max(0.001, self._next_send - now)
+                # Le polling borné permet à Stop de réveiller un worker même si
+                # personne ne notifie la condition.
+                self._condition.wait(min(wait, 0.1))
+
+    def reset(self):
+        with self._condition:
+            self._ticket += 1
+            self._waiter = None
+            self._next_send = 0.0
+            self._condition.notify_all()
+
+
+_COMMAND_LIMITERS = {}
+_COMMAND_LIMITERS_LOCK = threading.Lock()
+
+
+def _command_limiter_for(host, port):
+    """Partage le limiter entre toutes les connexions YeeLume d'une même lampe."""
+    key = (host, port)
+    with _COMMAND_LIMITERS_LOCK:
+        limiter = _COMMAND_LIMITERS.get(key)
+        if limiter is None:
+            limiter = CommandRateLimiter()
+            _COMMAND_LIMITERS[key] = limiter
+        return limiter
+
+
+def reset_command_rate_limiters():
+    """Réinitialise les limiters (utile pour les tests)."""
+    with _COMMAND_LIMITERS_LOCK:
+        limiters = list(_COMMAND_LIMITERS.values())
+        _COMMAND_LIMITERS.clear()
+    for limiter in limiters:
+        limiter.reset()
 
 
 class Bulb:
     """Une lampe Yeelight, avec socket persistant + thread de lecture."""
 
-    def __init__(self, host, port=DEFAULT_PORT, name=None, timeout=4.0):
+    def __init__(self, host, port=DEFAULT_PORT, name=None, timeout=4.0,
+                 rate_limiter=None, yeelight_id=None):
         self.host = host
         self.port = port
         self.name = name or host
         self.timeout = timeout
+        self.yeelight_id = normalize_yeelight_id(yeelight_id)
+        self.ssdp = None
+        self._rate_limiter = (rate_limiter if rate_limiter is not None
+                              else _command_limiter_for(host, port))
         self.props = {}                 # dernières propriétés connues
         self._sock = None
         self._lock = threading.Lock()
@@ -122,6 +461,41 @@ class Bulb:
         self._disconnect_listeners = [] # callbacks(bulb) quand le socket se ferme
         self._closed = False
         self.connect()
+
+    @classmethod
+    def from_discovery(cls, record, default_port=DEFAULT_PORT):
+        """Construit une entrée SSDP sans ouvrir de socket TCP.
+
+        Elle permet de sauver l'ID même si le port de contrôle ne répond pas
+        pendant le scan ; le backend réessaiera la connexion au refresh.
+        """
+        b = cls.__new__(cls)
+        b.host = record["host"]
+        b.port = record.get("port") or default_port
+        b.name = b.host
+        b.timeout = 4.0
+        b.yeelight_id = normalize_yeelight_id(record.get("yeelight_id"))
+        b.ssdp = dict(record)
+        b.props = dict(record.get("props") or {})
+        b._rate_limiter = _command_limiter_for(b.host, b.port)
+        b._sock = None
+        b._lock = threading.Lock()
+        b._id = 0
+        b._pending = {}
+        b._listeners = []
+        b._disconnect_listeners = []
+        b._closed = True
+        return b
+
+    def _apply_discovery(self, record):
+        """Attache les métadonnées SSDP sans écraser les props TCP plus fraîches."""
+        if not record:
+            return
+        self.yeelight_id = normalize_yeelight_id(record.get("yeelight_id"))
+        self.ssdp = dict(record)
+        for key, value in (record.get("props") or {}).items():
+            if key not in self.props or self.props[key] in (None, ""):
+                self.props[key] = value
 
     # ---------- bas niveau ----------
 
@@ -187,6 +561,10 @@ class Bulb:
             except Exception:
                 pass
 
+    def _pop_pending(self, rid):
+        with self._lock:
+            return self._pending.pop(rid, None)
+
     def _read_loop(self, sock):
         buf = b""
         try:
@@ -205,8 +583,9 @@ class Bulb:
                         msg = json.loads(line.decode())
                     except (ValueError, UnicodeDecodeError):
                         continue
-                    if "id" in msg and msg["id"] in self._pending:
-                        ev, holder = self._pending.pop(msg["id"])
+                    pending = self._pop_pending(msg["id"]) if "id" in msg else None
+                    if pending is not None:
+                        ev, holder = pending
                         holder["msg"] = msg
                         ev.set()
                     elif msg.get("method") == "props":
@@ -214,14 +593,21 @@ class Bulb:
         except OSError:
             pass
         finally:
-            for ev, holder in self._pending.values():
+            # Ne faillir que les requêtes de ce socket : une reconnexion peut
+            # déjà avoir des requêtes plus récentes en cours sur le nouveau.
+            with self._lock:
+                pending = [(rid, ev, holder) for rid, (ev, holder) in self._pending.items()
+                           if holder.get("sock", sock) is sock]
+                for rid, _ev, _holder in pending:
+                    self._pending.pop(rid, None)
+                disconnected = not self._closed and sock is self._sock
+                if disconnected:
+                    self._closed = True
+            for _rid, ev, holder in pending:
                 holder["msg"] = {"error": {"code": "conn", "message": "connexion perdue"}}
                 ev.set()
-            self._pending.clear()
             # Une fermeture demandée par close()/connect() n'est pas une panne.
-            disconnected = not self._closed and sock is self._sock
             if disconnected:
-                self._closed = True
                 for cb in list(self._disconnect_listeners):
                     try:
                         cb(self)
@@ -233,7 +619,12 @@ class Bulb:
                 pass
 
     def call(self, method, params=None, timeout=None):
-        """Envoie une requête JSON-RPC et attend la réponse correspondante (par id)."""
+        """Envoie une requête JSON-RPC et attend la réponse correspondante (par id).
+
+        Le lock ne couvre que l'allocation de l'id et l'écriture socket : un
+        worker peut ainsi attendre le limiter ou une réponse sans empêcher une
+        commande plus récente de le remplacer.
+        """
         params = list(params) if params is not None else []
         last_err = None
         for attempt in (1, 2):
@@ -241,33 +632,61 @@ class Bulb:
                 self._id += 1
                 rid = self._id
                 ev = threading.Event()
-                holder = {}
+                sock = self._sock
+                holder = {"sock": sock}
                 self._pending[rid] = (ev, holder)
                 req = (json.dumps({"id": rid, "method": method, "params": params}) + "\r\n").encode()
-                try:
-                    sock = self._sock
-                    if sock is None:
-                        raise OSError("socket fermé")
+            try:
+                if sock is None:
+                    raise OSError("socket fermé")
+                # Chaque tentative passe par le limiter : un retry est un nouvel
+                # envoi et peut donc être remplacé comme n'importe quel autre.
+                cancel_check = _CALL_CANCEL_CHECK.get()
+                if _CALL_BACKGROUND.get():
+                    allowed = self._rate_limiter.acquire(cancel_check, replace=False)
+                elif cancel_check is None:
+                    allowed = self._rate_limiter.acquire()
+                else:
+                    allowed = self._rate_limiter.acquire(cancel_check)
+                # Revérifier après l'attente évite d'envoyer une vieille
+                # keyframe après un Stop ou une nouvelle Apply.
+                if allowed is False or (cancel_check is not None and not cancel_check()):
+                    raise BulbError(f"{self.host}: commande annulée")
+                with self._lock:
+                    if self._sock is not sock:
+                        raise OSError("socket changé pendant l'attente")
+                    if cancel_check is not None and not cancel_check():
+                        raise BulbError(f"{self.host}: commande annulée")
+                    # Les écritures restent sérialisées pour ne pas entrelacer
+                    # deux trames JSON sur le socket persistant.
                     sock.sendall(req)
-                except OSError as e:
-                    self._pending.pop(rid, None)
-                    last_err = e
-                    if attempt == 2:
-                        raise BulbError(f"{self.host}: envoi impossible ({e})")
-                    try:
-                        self.connect()  # tente une reconnexion puis réessaie
-                    except OSError as e2:
-                        raise BulbError(f"{self.host}: reconnexion impossible ({e2})")
-                    continue
-                ok = ev.wait(timeout or self.timeout)
-                if not ok:
-                    self._pending.pop(rid, None)
-                    raise BulbError(f"{self.host}: timeout sur '{method}'")
-                msg = holder.get("msg") or {}
-                if "error" in msg:
-                    err = msg["error"]
-                    raise BulbError(f"{self.host}: {method} -> {err.get('message', err)}")
-                return msg.get("result")
+            except BulbError:
+                self._pop_pending(rid)
+                raise
+            except OSError as e:
+                self._pop_pending(rid)
+                last_err = e
+                if attempt == 2:
+                    raise BulbError(f"{self.host}: envoi impossible ({e})")
+                try:
+                    with self._lock:
+                        # Une autre connexion a peut-être déjà reconnecté la lampe.
+                        if self._sock is sock or self._sock is None:
+                            self.connect()
+                except OSError as e2:
+                    raise BulbError(f"{self.host}: reconnexion impossible ({e2})")
+                continue
+            # Ne pas garder _lock pendant l'attente : les réponses sont routées
+            # par id et une nouvelle commande doit pouvoir entrer dans le limiter.
+            ok = ev.wait(timeout or self.timeout)
+            self._pop_pending(rid)
+            if not ok:
+                raise BulbError(f"{self.host}: timeout sur '{method}'")
+            msg = holder.get("msg") or {}
+            if "error" in msg:
+                err = msg["error"]
+                raise BulbError(f"{self.host}: {method} -> {err.get('message', err)}")
+            return msg.get("result")
         raise BulbError(f"{self.host}: échec ({last_err})")
 
     # ---------- haut niveau ----------
@@ -281,6 +700,10 @@ class Bulb:
             try:
                 res = self.call("get_prop", chunk)
                 d.update(zip(chunk, res))
+            except CommandSuperseded:
+                # Ne pas laisser une ancienne lecture continuer à voler des
+                # créneaux à la commande utilisateur qui l'a remplacée.
+                raise
             except BulbError:
                 continue
         # vieux firmwares : get_prop rapporte un color_mode peu fiable (il peut rester
@@ -366,6 +789,98 @@ def default_subnets():
     return subs or ["192.168.1.0/24"]
 
 
+def _parse_ssdp_response(data, default_port=DEFAULT_PORT):
+    """Convertit une réponse Yeelight SSDP en enregistrement de discovery."""
+    try:
+        text = data.decode("utf-8", "replace")
+    except (AttributeError, UnicodeDecodeError):
+        return None
+    headers = {}
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        headers[key.strip().lower()] = value.strip()
+    location = headers.get("location", "")
+    try:
+        parsed = urlparse(location)
+        if parsed.scheme.lower() != "yeelight" or not parsed.hostname:
+            return None
+        port = parsed.port or default_port
+    except ValueError:
+        return None
+    # Les en-têtes de transport ne sont pas des propriétés de la lampe.
+    ignored = {"id", "location", "cache-control", "date", "ext", "server"}
+    props = {k: v for k, v in headers.items() if k not in ignored}
+    return {
+        "host": parsed.hostname,
+        "port": port,
+        "yeelight_id": normalize_yeelight_id(headers.get("id")),
+        "props": props,
+    }
+
+
+def discover_ssdp(timeout=SSDP_TIMEOUT, port=SSDP_PORT, group=SSDP_GROUP,
+                  interface=None):
+    """Découvre les lampes par SSDP et retourne leurs métadonnées, dont l'ID réel.
+
+    Le multicast peut être filtré ou absent sur certaines interfaces : dans ce
+    cas on retourne simplement une liste vide et le scan TCP reste utilisable.
+    ``group``/``interface`` sont surtout utiles aux tests et aux machines multi-hômes.
+    """
+    if timeout <= 0:
+        return []
+    records = []
+    sock = None
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+            if interface:
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF,
+                                socket.inet_aton(interface))
+        except OSError:
+            # Ces options sont utiles mais pas indispensables à la réception.
+            pass
+        sock.bind(("", 0))
+        request = (
+            "M-SEARCH * HTTP/1.1\r\n"
+            f"HOST: {group}:{port}\r\n"
+            "MAN: \"ssdp:discover\"\r\n"
+            "ST: wifi_bulb\r\n\r\n"
+        ).encode("ascii")
+        sock.sendto(request, (group, port))
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            sock.settimeout(min(0.2, remaining))
+            try:
+                data, _addr = sock.recvfrom(65535)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            record = _parse_ssdp_response(data, default_port=port)
+            if record is not None:
+                records.append(record)
+    except OSError:
+        # Pas de route multicast, socket refusé, etc. : le TCP prend le relais.
+        pass
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+    # Une lampe répond souvent plusieurs fois pendant la fenêtre d'écoute.
+    by_endpoint = {(r["host"], r["port"]): r for r in records}
+    return [by_endpoint[key] for key in sorted(by_endpoint)]
+
+
 def scan_hosts(subnets, port=DEFAULT_PORT, timeout=1.0, workers=64):
     """Retourne les IP du (des) sous-réseau(x) qui ont le port Yeelight ouvert."""
     hosts = []
@@ -391,45 +906,333 @@ def scan_hosts(subnets, port=DEFAULT_PORT, timeout=1.0, workers=64):
     return found
 
 
-def discover(subnets="auto", port=DEFAULT_PORT, probe_timeout=2.5):
-    """Scanne le LAN et retourne une liste de Bulb.
-    Règle "no exception" : tout hôte dont le port Yeelight (55443) est ouvert
-    est une Yeelight (port spécifique au contrôle LAN) -> on la garde MÊME si la
-    sonde get_prop ne répond pas (lampe lente/occupée) ; ses props seront remplies
-    par le refresh. Les sondes sont parallélisées (sinon une lampe lente fait
-    rater tout le scan)."""
+def discover(subnets="auto", port=DEFAULT_PORT, probe_timeout=2.5,
+             ssdp_timeout=None):
+    """Découvre les lampes en SSDP + TCP et retourne des objets ``Bulb``.
+
+    Le SSDP fournit le vrai ``yeelight_id`` et peut signaler une lampe dont le
+    port TCP est momentanément injoignable. Dans ce cas l'objet est hors ligne,
+    mais ses métadonnées restent disponibles pour la réconciliation de config.
+    Le scan TCP historique reste le fallback si le multicast ne répond pas.
+    """
     if subnets in (None, "auto"):
         subnets = default_subnets()
-    hosts = scan_hosts(subnets, port=port)
+    if ssdp_timeout is None:
+        ssdp_timeout = SSDP_TIMEOUT
+    ssdp_records = discover_ssdp(timeout=ssdp_timeout) if ssdp_timeout > 0 else []
+    by_host = {}
+    for record in ssdp_records:
+        by_host.setdefault(record["host"], []).append(record)
+    tcp_hosts = scan_hosts(subnets, port=port)
+    hosts = list(dict.fromkeys(list(tcp_hosts) + [r["host"] for r in ssdp_records]))
 
     def probe(host):
+        records = sorted(by_host.get(host, []),
+                         key=lambda r: (not bool(r.get("yeelight_id")), r.get("port", port)))
         fallback = None
+
+        def with_ssdp(b, res=None):
+            if res:
+                b.props.update(res)
+            if records:
+                b._apply_discovery(records[0])
+            # Conserver les éventuelles réponses contradictoires pour que la
+            # réconciliation puisse les signaler au lieu de les fusionner.
+            return [b] + [Bulb.from_discovery(r, port) for r in records[1:]]
+
         for _attempt in (1, 2):   # retry : une lampe peut être lente à répondre
+            b = None
             try:
                 b = Bulb(host, port=port, timeout=probe_timeout)
-                res = b.get_props(["model", "name", "fw_ver"])
+                with call_background():
+                    res = b.get_props(["model", "name", "fw_ver"])
                 if res.get("model"):
-                    b.props.update(res)
-                    return b
+                    if fallback is not None and fallback[0] is not b:
+                        fallback[0].close()
+                    return with_ssdp(b, res)
                 # port ouvert mais pas de model : on garde quand même la lampe
                 if fallback is None:
                     fallback = (b, res)
                 else:
                     b.close()
+            except CommandSuperseded:
+                # Ne pas réessayer une sonde remplacée par une commande plus
+                # récente. Si le port était ouvert, conserver tout de même l'hôte.
+                if b is not None:
+                    if fallback is None:
+                        fallback = (b, {})
+                    elif b is not fallback[0]:
+                        b.close()
+                break
             except Exception:
-                pass
+                if b is not None and (fallback is None or b is not fallback[0]):
+                    try:
+                        b.close()
+                    except OSError:
+                        pass
         if fallback is not None:
             b, res = fallback
-            b.props.update(res)
-            return b
-        return None
+            return with_ssdp(b, res)
+        if records:
+            return [Bulb.from_discovery(r, port) for r in records]
+        return []
 
     bulbs = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(16, max(1, len(hosts)))) as ex:
-        for b in ex.map(probe, hosts):
-            if b is not None:
-                bulbs.append(b)
+        for found in ex.map(probe, hosts):
+            bulbs.extend(found)
     return bulbs
+
+
+def _discovery_record(item):
+    """Normalise un Bulb ou un enregistrement SSDP pour la réconciliation."""
+    if isinstance(item, dict):
+        ip = item.get("ip") or item.get("host") or ""
+        props = item.get("props")
+        if props is None:
+            props = {k: v for k, v in item.items()
+                     if k not in {"ip", "host", "port", "yeelight_id"}}
+        rid = item.get("yeelight_id")
+        name = item.get("name") or props.get("name")
+        port = item.get("port") or DEFAULT_PORT
+    else:
+        ip = getattr(item, "host", "")
+        props = getattr(item, "props", {}) or {}
+        rid = getattr(item, "yeelight_id", None)
+        name = props.get("name")
+        port = getattr(item, "port", DEFAULT_PORT)
+    return {
+        "ip": str(ip),
+        "port": port,
+        "name": name,
+        "yeelight_id": normalize_yeelight_id(rid),
+        "props": dict(props),
+    }
+
+
+def _merge_discovery_records(found):
+    """Déduplique les réponses et isole les contradictions d'identité."""
+    by_ip = {}
+    for item in found:
+        record = _discovery_record(item)
+        if record["ip"]:
+            by_ip.setdefault(record["ip"], []).append(record)
+    records = []
+    conflicts = []
+    for ip in sorted(by_ip):
+        group = by_ip[ip]
+        ids = sorted({r["yeelight_id"] for r in group if r["yeelight_id"]})
+        if len(ids) > 1:
+            conflicts.append({
+                "type": "ip", "ip": ip, "ids": ids,
+                "detail": f"IP {ip}: {', '.join(ids)}",
+            })
+            continue
+        merged = {
+            "ip": ip, "port": group[0]["port"], "name": None,
+            "yeelight_id": ids[0] if ids else None, "props": {},
+        }
+        for record in group:
+            if not merged["name"] and record["name"]:
+                merged["name"] = record["name"]
+            for key, value in record["props"].items():
+                if key not in merged["props"] or merged["props"][key] in (None, ""):
+                    merged["props"][key] = value
+        records.append(merged)
+    by_id = {}
+    for record in records:
+        if record["yeelight_id"]:
+            by_id.setdefault(record["yeelight_id"], []).append(record)
+    conflicted_ids = set()
+    for rid, group in by_id.items():
+        ips = sorted({r["ip"] for r in group})
+        if len(ips) > 1:
+            conflicted_ids.add(rid)
+            conflicts.append({
+                "type": "id", "id": rid, "ips": ips,
+                "detail": f"ID {rid}: {', '.join(ips)}",
+            })
+    return [r for r in records if r["yeelight_id"] not in conflicted_ids], conflicts
+
+
+def reconcile_bulbs(cfg, found):
+    """Réconcilie les lampes par ID matériel, puis par IP uniquement.
+
+    ``bulbs[].id`` reste l'ID local utilisé par les scenes. ``yeelight_id`` est
+    l'ID SSDP réel. Les noms ne servent jamais à migrer une entrée. Les entrées
+    non retrouvées restent dans la config hors ligne. La fonction met à jour
+    ``cfg`` et retourne les migrations/avertissements.
+    """
+    records, conflicts = _merge_discovery_records(found)
+    existing = [dict(raw) if isinstance(raw, dict) else {"ip": str(raw)}
+                for raw in cfg.get("bulbs", [])]
+    for i, raw in enumerate(existing):
+        # Stabiliser l'ID local avant tout changement d'IP, même si l'appelant
+        # n'a pas déjà passé par normalize_config().
+        raw["id"] = str(raw.get("id") or f"bulb:{raw.get('ip', i)}")
+    existing_ids = [normalize_yeelight_id(raw.get("yeelight_id")) for raw in existing]
+    unused = set(range(len(existing)))
+    assignments = {}                 # index found -> index existing
+    blocked = set()                  # found à ne pas créer/migrer automatiquement
+
+    def name_key(value):
+        return str(value or "").strip().casefold()
+
+    # 1. L'ID matériel est la seule correspondance qui prime sur l'IP.
+    for fi, record in enumerate(records):
+        rid = record["yeelight_id"]
+        if not rid:
+            continue
+        candidates = [i for i in unused if existing_ids[i] == rid]
+        if len(candidates) == 1:
+            i = candidates[0]
+            assignments[fi] = i
+            unused.remove(i)
+        elif len(candidates) > 1:
+            blocked.add(fi)
+            conflicts.append({
+                "type": "config_id", "id": rid,
+                "detail": f"ID {rid} présent plusieurs fois dans la config",
+            })
+
+    # 2. Fallback IP, utile aux anciennes configs sans ID matériel.
+    for fi, record in enumerate(records):
+        if fi in assignments or fi in blocked:
+            continue
+        candidates = [i for i in unused if str(existing[i].get("ip") or "") == record["ip"]]
+        if len(candidates) == 1:
+            i = candidates[0]
+            old_rid = existing_ids[i]
+            new_rid = record["yeelight_id"]
+            if old_rid and new_rid and old_rid != new_rid:
+                blocked.add(fi)
+                conflicts.append({
+                    "type": "identity", "ip": record["ip"],
+                    "old_id": old_rid, "new_id": new_rid,
+                    "detail": f"IP {record['ip']}: {old_rid} ≠ {new_rid}",
+                })
+                continue
+            assignments[fi] = i
+            unused.remove(i)
+        elif len(candidates) > 1:
+            blocked.add(fi)
+            conflicts.append({
+                "type": "config_ip", "ip": record["ip"],
+                "detail": f"IP {record['ip']} présente plusieurs fois dans la config",
+            })
+
+    # Une IP source dupliquée dans la config ne doit pas produire deux
+    # migrations incompatibles (et donc une room ambiguë).
+    source_groups = {}
+    for fi, i in assignments.items():
+        source_ip = str(existing[i].get("ip") or "")
+        if source_ip:
+            source_groups.setdefault(source_ip, []).append(fi)
+    for source_ip, found_indices in source_groups.items():
+        if len(found_indices) > 1:
+            for fi in found_indices:
+                assignments.pop(fi, None)
+                blocked.add(fi)
+            conflicts.append({
+                "type": "source_ip", "ip": source_ip,
+                "detail": f"Ancienne IP {source_ip} avec plusieurs destinations",
+            })
+
+    # Ne jamais laisser deux entrées revendiquer la même IP après une migration.
+    changed = True
+    while changed:
+        changed = False
+        assigned_existing = set(assignments.values())
+        for fi, i in list(assignments.items()):
+            target_ip = records[fi]["ip"]
+            collision = next((j for j in range(len(existing))
+                              if j not in assigned_existing
+                              and str(existing[j].get("ip") or "") == target_ip), None)
+            if collision is not None:
+                del assignments[fi]
+                blocked.add(fi)
+                conflicts.append({
+                    "type": "ip_collision", "ip": target_ip,
+                    "detail": f"IP {target_ip} déjà attribuée à une autre entrée",
+                })
+                changed = True
+                break
+
+    assigned_by_existing = {i: fi for fi, i in assignments.items()}
+    merged = []
+    migrated = []
+    ip_changes = {}
+    for i, old in enumerate(existing):
+        fi = assigned_by_existing.get(i)
+        if fi is None:
+            merged.append(old)
+            continue
+        record = records[fi]
+        new = dict(old)
+        old_ip = str(old.get("ip") or "")
+        new_ip = record["ip"]
+        new["ip"] = new_ip
+        rid = record["yeelight_id"] or existing_ids[i]
+        if rid:
+            new["yeelight_id"] = rid
+        else:
+            new.pop("yeelight_id", None)
+        if not name_key(new.get("name")):
+            new["name"] = record["name"] or new_ip
+        merged.append(new)
+        if old_ip and old_ip != new_ip:
+            if old_ip in ip_changes and ip_changes[old_ip] != new_ip:
+                conflicts.append({
+                    "type": "source_ip", "ip": old_ip,
+                    "detail": f"Ancienne IP {old_ip} avec plusieurs destinations",
+                })
+            else:
+                ip_changes[old_ip] = new_ip
+            migrated.append((new.get("name") or new_ip, old_ip, new_ip))
+
+    new_hosts = []
+    for fi, record in enumerate(records):
+        if fi in assignments or fi in blocked:
+            continue
+        if any(str(entry.get("ip") or "") == record["ip"] for entry in merged):
+            blocked.add(fi)
+            conflicts.append({
+                "type": "ip_collision", "ip": record["ip"],
+                "detail": f"IP {record['ip']} déjà attribuée à une autre entrée",
+            })
+            continue
+        entry = {
+            "ip": record["ip"],
+            "id": new_id("bulb"),
+            "name": record["name"] or record["ip"],
+        }
+        if record["yeelight_id"]:
+            entry["yeelight_id"] = record["yeelight_id"]
+        merged.append(entry)
+        new_hosts.append(record["ip"])
+
+    # Appliquer tous les changements d'IP simultanément (utile en cas d'échange).
+    for room in cfg.get("rooms", []):
+        room["bulbs"] = [ip_changes.get(host, host) for host in room.get("bulbs", [])]
+    cfg["bulbs"] = merged
+
+    dup_warn = []
+    seen = {}
+    for entry in merged:
+        key = name_key(entry.get("name"))
+        if not key:
+            continue
+        if key in seen:
+            dup_warn.append((entry.get("name"), seen[key], entry.get("ip")))
+        else:
+            seen[key] = entry.get("ip")
+    return {
+        "migrated": migrated,
+        "new_hosts": new_hosts,
+        "dup_warn": dup_warn,
+        "conflicts": conflicts,
+        "found_hosts": [record["ip"] for record in records],
+    }
 
 
 # ---------- config ----------
@@ -443,10 +1246,10 @@ def load_config():
         cfg = {}
     merged = dict(DEFAULT_CONFIG)
     merged.update(cfg)
-    return merged
+    return normalize_config(merged)
 
 
 def save_config(cfg):
     os.makedirs(CONFIG_DIR, exist_ok=True)
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2, ensure_ascii=False)
+        json.dump(normalize_config(cfg), f, indent=2, ensure_ascii=False)
