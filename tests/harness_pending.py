@@ -27,18 +27,41 @@ class FakeBulb:
         self.gates = []
         self.errors = []
 
-    def power(self, on, effect, duration):
+    def _record(self, name, *args):
         index = len(self.calls)
-        self.calls.append(("power", on))
+        self.calls.append((name,) + args)
         if index < len(self.gates) and self.gates[index] is not None:
             self.gates[index].wait(2)
         if index < len(self.errors) and self.errors[index] is not None:
             raise self.errors[index]
         return ["ok"]
 
+    def power(self, on, effect, duration):
+        return self._record("power", on)
+
     def bright(self, value, effect, duration):
-        self.calls.append(("bright", value))
-        return ["ok"]
+        return self._record("bright", value)
+
+    def rgb(self, value, effect=None, duration=None):
+        return self._record("rgb", value)
+
+    def ct(self, value, effect, duration):
+        return self._record("ct", value)
+
+    def scene_color(self, value, brightness, mode="rgb"):
+        return self._record("scene_color", value, brightness, mode)
+
+    def scene_flow(self, expression, count=1, action=1):
+        return self._record("scene_flow", expression, count, action)
+
+    def start_flow(self, expression, count=1, action=1):
+        return self._record("start_flow", expression, count, action)
+
+    def flow_stop(self):
+        return self._record("flow_stop")
+
+    def names(self):
+        return [call[0] for call in self.calls]
 
 
 app = QCoreApplication([])
@@ -95,6 +118,7 @@ try:
     assert pending()
     assert fake.props["power"] == "on"
     pump_until(lambda: len(fake.calls) == 1)
+    assert fake.names() == ["scene_flow"], fake.calls
     backend.setPower(0, False)
     pump_for(0.05)
     assert len(fake.calls) == 1
@@ -103,6 +127,22 @@ try:
     pump_until(lambda: not pending())
     assert len(fake.calls) == 1
     print("PASS power reclick is blocked until confirmation")
+
+    # Le slot full-state utilisé par le switch de la card conserve ce guard.
+    fake = FakeBulb("fake-card-power")
+    gate = threading.Event()
+    all_gates.append(gate)
+    fake.gates = [gate]
+    install_bulb(fake)
+    assert backend.setLightState(0, True, 100, "rgb", 0xFF0000, True)
+    assert pending()
+    pump_until(lambda: len(fake.calls) == 1)
+    assert backend.setLightState(0, False, 100, "rgb", 0xFF0000, True) is False
+    pump_for(0.05)
+    assert len(fake.calls) == 1 and fake.props["power"] == "on"
+    gate.set()
+    pump_until(lambda: not pending())
+    print("PASS light-card full-state power slot keeps the reclick guard")
 
     # Une erreur débloque et conserve le rollback optimiste existant.
     fake = FakeBulb("fake-2")
@@ -147,7 +187,9 @@ try:
     pump_until(lambda: len(fake.calls) == 1)
     assert pending()
     backend.setBrightness(0, 50)
-    pump_until(lambda: ("bright", 50) in fake.calls)
+    pump_until(lambda: len(fake.calls) == 2)
+    assert fake.names() == ["scene_flow", "scene_flow"], fake.calls
+    assert fake.calls[1][1].endswith(", 50"), fake.calls
     assert fake.props["bright"] == "50"
     assert not pending(), "une autre commande doit superseder l'ancien anti-reclick"
     gate.set()
