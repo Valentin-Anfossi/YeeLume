@@ -69,6 +69,7 @@ ApplicationWindow {
                 name: info.name,
                 host: info.host,
                 online: info.online,
+                pending: info.pending === true,
                 power: info.power,
                 bright: info.bright,
                 hex: info.hex,
@@ -613,6 +614,7 @@ ApplicationWindow {
                         required property string name
                         required property string host
                         required property bool online
+                        required property bool pending
                         required property bool power
                         required property int bright
                         required property string hex
@@ -649,7 +651,7 @@ ApplicationWindow {
                                 // clic sur la pastille = toggle on/off de la lampe
                                 MouseArea {
                                     anchors.fill: parent
-                                    enabled: online
+                                    enabled: online && !pending
                                     onClicked: backend.togglePower(del.backendRow)
                                 }
                             }
@@ -926,6 +928,8 @@ ApplicationWindow {
                     Label { text: root.info.power ? tr("on") : tr("off"); color: root.info.power ? "#7ee2a8" : "#8fa3bf"; font.bold: true }
                     Switch {
                         id: powerSwitch
+                        // Anti-reclick ciblé : les autres contrôles restent actifs.
+                        enabled: !root.info.pending
                         onToggled: if (!root._syncing) backend.setPower(root.current, checked)
                     }
                 }

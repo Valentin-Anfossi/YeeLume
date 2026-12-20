@@ -37,12 +37,13 @@ from PySide6.QtQuickControls2 import QQuickStyle
 
 from yeelume import (Bulb, BulbError, CommandSuperseded, discover, load_config,
                      save_config, SCENE_VERSION, call_cancellation, call_background,
-                     new_id, normalize_scene)
+                     new_id, normalize_scene, reconcile_bulbs)
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 ICON_PNG = os.path.expanduser("~/.local/share/icons/yeelume.png")
 FLOW_DISCO = "800, 2, 5700, 100, 800, 2, 16711680, 100, 800, 2, 65280, 100, 800, 2, 255, 100"
 CONNECT_TIMEOUT = 2.5
+COMMAND_CONFIRM_TIMEOUT_S = 5.0
 PROPS_REFRESH = ["power", "bright", "color_mode", "ct", "rgb", "hue", "sat", "name", "model", "fw_ver", "flowing", "flow_params", "delayoff"]
 UI_TICK_MS = 250
 SUPPORTED_EFFECTS = ("smooth", "sudden")
@@ -131,6 +132,7 @@ TRANSLATIONS = {
         "prov_step_wifi": "Renseigne TON WiFi, puis appaire :",
         "migrated": "💡 « {n} » retrouvée : IP {old} → {new} (entrée migrée)",
         "dup_name": "⚠️ nom « {n} » en double : {ips} — nettoie avec 🗑 si besoin",
+        "identity_conflict": "⚠️ Conflit d’identité pendant le scan : {details} — migration ignorée",
     },
     "en": {
         "search": "🔍 Search", "all_on": "All ON", "all_off": "All OFF",
@@ -211,6 +213,7 @@ TRANSLATIONS = {
         "prov_step_wifi": "Enter YOUR WiFi, then pair:",
         "migrated": "💡 « {n} » found again: IP {old} → {new} (entry migrated)",
         "dup_name": "⚠️ duplicate name « {n} »: {ips} — clean up with 🗑 if needed",
+        "identity_conflict": "⚠️ Identity conflict during scan: {details} — migration ignored",
     },
 }
 
@@ -334,6 +337,7 @@ class Backend(QObject):
         self._scene_generation = 0
         self._manual_tokens = {}      # host -> dernière opération manuelle
         self._manual_generation = 0
+        self._pending_commands = {}   # host -> clé anti-reclick + génération + deadline
         self._timeline_stops = {}     # host -> Event qui réveille le coordinateur Timed
         self._load_from_config()
         # Timers UI : seuls endroits où l'on émet des signaux du modèle.
@@ -353,16 +357,17 @@ class Backend(QObject):
     def _load_from_config(self):
         cfg = load_config()
         rows = [{"host": s["ip"], "id": s.get("id") or s["ip"],
+                 "yeelight_id": s.get("yeelight_id"),
                  "name": s.get("name") or s["ip"], "bulb": None, "snap": None}
                 for s in cfg.get("bulbs", [])]
         self.model.set_rows(rows)
         for rec in rows:
             self._pool.submit(self._connect, rec["host"], rec["name"])
 
-    def _connect(self, ip, name):
+    def _connect(self, ip, name, yeelight_id=None):
         """Tourne dans le pool : ne bloque jamais le thread principal."""
         try:
-            b = Bulb(ip, name=name, timeout=CONNECT_TIMEOUT)
+            b = Bulb(ip, name=name, timeout=CONNECT_TIMEOUT, yeelight_id=yeelight_id)
         except Exception as e:
             self._notify_q.put(("status", self._tr("unreachable", name=name, ip=ip)))
             print(f"[qml] {ip}: {e}", file=sys.stderr)
@@ -380,6 +385,9 @@ class Backend(QObject):
 
     def _drain_notify_q(self):
         # File cross-thread consommée uniquement sur le thread principal.
+        # Les deadlines sont vérifiées ici pour débloquer même si le worker
+        # réseau est encore bloqué dans son socket.
+        self._expire_pending_commands()
         while True:
             try:
                 item = self._notify_q.get_nowait()
@@ -404,6 +412,10 @@ class Backend(QObject):
                     self._clear_scene_owner(host)
             elif kind == "found":
                 self._apply_found(item)
+            elif kind == "pending_changed":
+                row = self.model.find_row(item[1])
+                if row >= 0:
+                    self.model.row_changed(row)
             elif kind == "refresh_row":
                 self.model.row_changed(item[1])
             elif kind == "refresh_row":
@@ -510,6 +522,9 @@ class Backend(QObject):
         rec = self.model.row(row)
         rec["bulb"] = b
         rec["name"] = b.name
+        rec["yeelight_id"] = getattr(b, "yeelight_id", None) or rec.get("yeelight_id")
+        if not getattr(b, "yeelight_id", None):
+            b.yeelight_id = rec.get("yeelight_id")
         rec["snap"] = None
         self._pool.submit(self._safe, lambda b=b: self._init_bulb(b))
         self.statusMessage.emit(self._tr("connected", name=b.name, host=b.host))
@@ -524,6 +539,7 @@ class Backend(QObject):
             ip = spec["ip"]
             b = connected.get(ip)
             rows.append({"host": ip, "id": spec.get("id") or ip,
+                         "yeelight_id": spec.get("yeelight_id"),
                          "name": spec.get("name") or ip, "bulb": b,
                          "snap": dict(b.props) if b is not None else None})
         self.model.set_rows(rows)
@@ -686,7 +702,9 @@ class Backend(QObject):
             "name": rec["name"],
             "host": rec["host"],
             "id": rec.get("id") or rec["host"],
+            "yeelightId": rec.get("yeelight_id") or getattr(b, "yeelight_id", None),
             "online": b is not None,
+            "pending": self._pending_command_active(rec["host"]),
             "power": p.get("power") == "on",
             "bright": _int_or(p.get("bright"), 100),
             "hex": display_hex(p),
@@ -718,53 +736,16 @@ class Backend(QObject):
         def work():
             cfg = load_config()
             found = discover(cfg.get("subnets", "auto"))
-            known = {x["ip"]: x for x in cfg.get("bulbs", [])}
-            orig_hosts = set(known)
-            by_name = {}
-            for ip, spec in known.items():
-                nm = (spec.get("name") or "").strip().lower()
-                if nm:
-                    by_name.setdefault(nm, ip)
-            merged, migrated, dup_warn = [], [], []
-            for b in found:
-                dev = (b.props.get("name") or "").strip().lower()
-                spec = known.get(b.host)
-                name = (spec or {}).get("name") or b.props.get("name") or b.host
-                # même nom d'appareil qu'une entrée connue à une autre IP → la lampe
-                # a changé d'IP (re-pairing, DHCP) : on migre l'ancienne entrée
-                if spec is None and dev and dev in by_name:
-                    old_ip = by_name[dev]
-                    if old_ip in known and old_ip != b.host:
-                        known[old_ip]["ip"] = b.host
-                        known[b.host] = known.pop(old_ip)
-                        for r in cfg.get("rooms", []):
-                            r["bulbs"] = [b.host if h == old_ip else h for h in r.get("bulbs", [])]
-                        migrated.append((name, old_ip, b.host))
-                        spec = known[b.host]
-                merged.append({"ip": b.host,
-                               "id": (spec or {}).get("id") or new_id("bulb"),
-                               "name": (spec or {}).get("name") or name})
-            # avertissement si le même nom apparaît sur deux IP
-            seen = {}
-            for m in merged:
-                nm = (m["name"] or "").strip().lower()
-                if nm:
-                    if nm in seen:
-                        dup_warn.append((m["name"], seen[nm], m["ip"]))
-                    else:
-                        seen[nm] = m["ip"]
-            for ip, spec in known.items():
-                if ip not in {m["ip"] for m in merged}:
-                    merged.append(spec)
-            new_hosts = [b.host for b in found
-                         if b.host not in orig_hosts and b.host not in {m[2] for m in migrated}]
-            cfg["bulbs"] = merged
+            result = reconcile_bulbs(cfg, found)
             save_config(cfg)
-            for name, old_ip, new_ip in migrated:
+            for name, old_ip, new_ip in result["migrated"]:
                 self._notify_q.put(("status", self._tr("migrated", n=name, old=old_ip, new=new_ip)))
-            for name, ip1, ip2 in dup_warn:
+            for name, ip1, ip2 in result["dup_warn"]:
                 self._notify_q.put(("status", self._tr("dup_name", n=name, ips=f"{ip1}, {ip2}")))
-            self._notify_q.put(("found", [b.host for b in found], new_hosts))
+            for conflict in result["conflicts"]:
+                self._notify_q.put(("status", self._tr(
+                    "identity_conflict", details=conflict.get("detail", str(conflict)))))
+            self._notify_q.put(("found", result["found_hosts"], result["new_hosts"]))
             for b in found:
                 b.close()
         threading.Thread(target=work, daemon=True).start()
@@ -850,40 +831,54 @@ class Backend(QObject):
             return False
 
     def _send(self, row, fn, msg, local, unsupported=None,
-              source="manual", scene_id=None, generation=None, on_done=None):
-        """Envoi optimiste, avec arbitrage par lampe.
+              source="manual", scene_id=None, generation=None, on_done=None,
+              reclick_key=None):
+        """Envoi optimiste, avec arbitrage et anti-reclick ciblé.
 
-        Les commandes manuelles arrêtent la scene et invalident l'opération
-        manuelle précédente. Les scenes portent leur propre token : un ancien
-        worker ne peut plus écraser une valeur après Stop, changement manuel ou
-        nouvel Apply. `on_done` est utilisé par le coordinateur Timed ; il ne
-        doit jamais émettre de signal Qt.
+        Une commande manuelle portant ``reclick_key`` refuse seulement les
+        répétitions de cette même clé jusqu'à son accusé, son erreur ou le
+        timeout. Les autres contrôles conservent l'arbitrage manuel existant.
+        Les scenes portent leur propre token : un ancien worker ne peut plus
+        écraser une valeur après Stop, changement manuel ou nouvel Apply.
+        `on_done` est utilisé par le coordinateur Timed ; il ne doit jamais
+        émettre de signal Qt.
         """
+        rec, b = self._row_bulb(row)
+        host = rec["host"] if rec is not None else None
+        manual_generation = None
+
         def done(ok):
+            if (source == "manual" and host is not None
+                    and manual_generation is not None):
+                self._clear_pending_command(host, manual_generation)
             if on_done is not None:
                 try:
                     on_done(ok)
                 except Exception:
                     pass
 
-        rec, b = self._row_bulb(row)
         if not b:
             done(False)
-            return
-        host = rec["host"]
-        manual_generation = None
+            return False
         if source == "manual":
+            manual_generation = self._try_begin_manual_command(host, reclick_key)
+            if manual_generation is None:
+                # Le clic est refusé : resynchronise le contrôle QML sur la
+                # valeur optimiste de la commande déjà en cours.
+                self.model.row_changed(row)
+                done(False)
+                return False
             self._stop_scene_for_row(row)
-            manual_generation = self._begin_manual_command(host)
         if source == "scene" and not self._scene_command_current(host, scene_id, generation):
             done(False)
-            return
+            return False
         old = dict(b.props)
         try:
             local(b)
         except Exception:
             done(False)
             raise
+        # Cette émission montre aussi le nouvel état pending dans bulbInfo().
         self.model.row_changed(row)
 
         def current():
@@ -920,7 +915,12 @@ class Backend(QObject):
                 self._notify_q.put(("status", str(e)))
             finally:
                 done(ok)
-        self._pool.submit(work)
+        try:
+            self._pool.submit(work)
+        except Exception:
+            done(False)
+            raise
+        return True
 
     @Slot(int, bool)
     def setPower(self, row, on):
@@ -931,7 +931,8 @@ class Backend(QObject):
         duration = self._duration_setting()
         self._send(row, lambda: b.power(on, effect, duration),
                    self._tr("power_on" if on else "power_off", name=rec["name"]),
-                   lambda b: b.props.update({"power": "on" if on else "off"}))
+                   lambda b: b.props.update({"power": "on" if on else "off"}),
+                   reclick_key="power")
 
     @Slot(int)
     def togglePower(self, row):
@@ -940,7 +941,7 @@ class Backend(QObject):
             return
         new = "off" if b.props.get("power") == "on" else "on"
         self._send(row, lambda: b.toggle(), self._tr("toggle", name=rec["name"]),
-                   lambda b: b.props.update({"power": new}))
+                   lambda b: b.props.update({"power": new}), reclick_key="power")
 
     @Slot(int, int)
     def setBrightness(self, row, v):
@@ -1070,9 +1071,15 @@ class Backend(QObject):
         if rec is None or not name:
             return
         cfg = load_config()
-        for b in cfg.get("bulbs", []):
-            if b["ip"] == rec["host"]:
-                b["name"] = name
+        bulbs = cfg.get("bulbs", [])
+        candidates = [b for b in bulbs
+                      if (rec.get("id") and b.get("id") == rec.get("id"))
+                      or (rec.get("yeelight_id") and
+                          b.get("yeelight_id") == rec.get("yeelight_id"))]
+        if not candidates:       # anciennes entrées sans ID local/matériel
+            candidates = [b for b in bulbs if b.get("ip") == rec["host"]]
+        for b in candidates:
+            b["name"] = name
         save_config(cfg)
         rec["name"] = name
         rec["snap"] = None
@@ -1237,6 +1244,65 @@ class Backend(QObject):
     def _notify_scene_runtime(self):
         self._notify_q.put(("scene_runtime", None))
 
+    def _pending_command_active(self, host):
+        """Vrai si l'anti-reclick de cette lampe est encore dans sa deadline."""
+        with self._scene_lock:
+            pending = self._pending_commands.get(host)
+            return bool(pending and pending["deadline"] > time.monotonic())
+
+    def _try_begin_manual_command(self, host, reclick_key=None):
+        """Refuse uniquement la répétition de la même clé pendant son ACK.
+
+        Une commande sans clé, ou avec une autre clé, suit le fonctionnement
+        manuel normal et remplace l'éventuelle ancienne opération. Seules les
+        commandes avec une clé créent un état pending visible pour l'UI.
+        """
+        with self._scene_lock:
+            now = time.monotonic()
+            pending = self._pending_commands.get(host)
+            active = pending is not None and pending["deadline"] > now
+            if (active and reclick_key is not None
+                    and pending.get("key") == reclick_key):
+                return None
+            generation = self._begin_manual_command(host)
+            if reclick_key is None:
+                # Une autre commande manuelle supersede l'ancienne opération :
+                # son anti-reclick ne doit pas rester artificiellement actif.
+                self._pending_commands.pop(host, None)
+            else:
+                self._pending_commands[host] = {
+                    "generation": generation,
+                    "key": reclick_key,
+                    "deadline": now + COMMAND_CONFIRM_TIMEOUT_S,
+                }
+            return generation
+
+    def _clear_pending_command(self, host, generation=None):
+        """Libère uniquement la génération attendue et notifie le thread UI."""
+        with self._scene_lock:
+            pending = self._pending_commands.get(host)
+            if pending is None:
+                return False
+            if generation is not None and pending["generation"] != generation:
+                return False
+            self._pending_commands.pop(host, None)
+        self._notify_q.put(("pending_changed", host))
+        return True
+
+    def _expire_pending_commands(self):
+        """Timeout anti-reclick : garder le token réseau et son rollback tardif."""
+        now = time.monotonic()
+        with self._scene_lock:
+            expired = [host for host, pending in self._pending_commands.items()
+                       if pending["deadline"] <= now]
+            for host in expired:
+                self._pending_commands.pop(host, None)
+        # Appelé depuis _drain_notify_q(), donc uniquement sur le thread Qt.
+        for host in expired:
+            row = self.model.find_row(host)
+            if row >= 0:
+                self.model.row_changed(row)
+
     def _manual_command_current(self, host, generation):
         with self._scene_lock:
             return self._manual_tokens.get(host) == generation
@@ -1252,6 +1318,7 @@ class Backend(QObject):
     def _invalidate_manual_command(self, host):
         with self._scene_lock:
             self._manual_tokens.pop(host, None)
+        self._clear_pending_command(host)
 
     def _scene_command_current(self, host, scene_id, generation):
         with self._scene_lock:
@@ -1311,7 +1378,7 @@ class Backend(QObject):
             return []
         rows = []
         for i, rec in enumerate(self.model._rows):
-            identifiers = {rec.get("id"), rec.get("host")}
+            identifiers = {rec.get("id"), rec.get("host"), rec.get("yeelight_id")}
             if target_type == "room":
                 match = rec.get("host") in hosts
             else:
@@ -1350,6 +1417,7 @@ class Backend(QObject):
                 # Une nouvelle scene invalide aussi les anciennes opérations
                 # manuelles, y compris leurs éventuelles requêtes suivantes.
                 self._manual_tokens.pop(host, None)
+                self._clear_pending_command(host)
                 # Remplacer le owner invalide aussi les workers de l'ancienne scene.
                 old_stop = self._timeline_stops.pop(host, None)
                 if old_stop is not None:

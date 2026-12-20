@@ -39,6 +39,10 @@ python3 yeelume_qml.py        # GUI app (or launch "YeeLume" from the menu / the
 ./yeelume on 192.168.1.40    # CLI: power / bright 80 / rgb 255 128 0 / ct 4000 / flow ...
 ```
 
+## Discovery & lamp identity
+
+Discovery combines **SSDP (UDP 1982)** and the TCP control port **55443**. Each lamp keeps its local `id` for scenes and saves the real hardware **`yeelight_id`** in `~/.config/yeelume/config.json`. On rediscovery, YeeLume matches that hardware ID first and updates the lamp's IP and rooms, even when names are duplicated. Legacy configs fall back to IP only; names are never used for migration. Contradictory IDs are reported instead of being merged automatically. Set `YEELUME_SSDP_TIMEOUT=0` to disable SSDP during tests.
+
 ## Yeelight setup (required, once per lamp)
 
 In the official **Yeelight Android/iOS app**, open each lamp → settings → enable **"Local control" / "Contrôle local"** (LAN mode). Without it, the lamp only answers to Yeelight's cloud and YeeLume won't see it on the network.
@@ -71,7 +75,7 @@ yeelume discover                             # the lamp now shows up on your net
 yeelume lanctl 192.168.1.50 on --device-id <hex>   # toggle LAN control later
 ```
 
-Config: `~/.config/yeelume/config.json` (lamps, rooms, language). Tests with mock servers: `cd tests && python3 harness_rooms.py && python3 harness_provision.py`.
+Config: `~/.config/yeelume/config.json` (lamps, rooms, language). Tests: `cd tests && python3 harness_identity.py && python3 harness_rooms.py && python3 harness_provision.py`.
 
 ## Credits
 
