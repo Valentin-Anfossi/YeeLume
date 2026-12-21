@@ -34,7 +34,7 @@ install_deps() {
     elif command -v zypper >/dev/null; then pm=zypper
     fi
     case "$pm" in
-        pacman) sudo pacman -S --needed --noconfirm python python-pyside6 ;;
+        pacman) sudo pacman -S --needed --noconfirm python pyside6 ;;
         apt)    sudo apt-get update -qq && sudo apt-get install -y python3 python3-pip \
                     && sudo apt-get install -y python3-pyside6 2>/dev/null || true ;;
         dnf)    sudo dnf install -y python3 python3-pyside6 ;;
