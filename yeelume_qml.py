@@ -41,7 +41,7 @@ from yeelume import (Bulb, BulbError, CommandSuperseded, discover, load_config,
                      reconcile_bulbs)
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-ICON_PNG = os.path.expanduser("~/.local/share/icons/yeelume.png")
+ICON_PNG = os.path.join(APP_DIR, "assets", "icon_small.png")
 FLOW_DISCO = "800, 2, 5700, 100, 800, 2, 16711680, 100, 800, 2, 65280, 100, 800, 2, 255, 100"
 CONNECT_TIMEOUT = 2.5
 COMMAND_CONFIRM_TIMEOUT_S = 5.0
@@ -2459,7 +2459,6 @@ def main():
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty("backend", backend)
     engine.rootContext().setContextProperty("wheelImage", "file://" + wheel_png_path())
-    engine.rootContext().setContextProperty("appIcon", "file://" + os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "icon.png"))
     qml_file = os.path.join(APP_DIR, "qml", "main.qml")
     engine.load(QUrl.fromLocalFile(qml_file))
     if not engine.rootObjects():

@@ -97,7 +97,7 @@ Icon=yeelume
 Terminal=false
 Categories=Utility;Qt;
 EOF
-cp "$ROOT/assets/icon.png" "$APPDIR/yeelume.png"
+cp "$ROOT/assets/icon_small.png" "$APPDIR/yeelume.png"
 
 # --- let linuxdeploy collect shared-lib deps of python3 + all Qt/PySide .so ---
 # the AppImage runtime scrubs LD_LIBRARY_PATH, so Qt libs must live in usr/lib (done above)

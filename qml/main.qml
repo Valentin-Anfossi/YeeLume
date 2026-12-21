@@ -628,7 +628,7 @@ ApplicationWindow {
             anchors.fill: parent
             anchors.leftMargin: 14
             anchors.rightMargin: 14
-            Label { text: "💡 YeeLume"; font.pixelSize: 20; font.bold: true; color: "#f0f0f0" }
+            AppTitle {}
             Label {
                 text: root.status
                 color: "#8fa3bf"
@@ -2080,13 +2080,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     spacing: 10
                     visible: root.settingsCatIndex === 3
-                    Image {
-                        source: appIcon
-                        Layout.preferredWidth: 64
-                        Layout.preferredHeight: 64
-                        fillMode: Image.PreserveAspectFit
-                    }
-                    Label { text: "YeeLume"; font.pixelSize: 22; font.bold: true; color: "#f5f5f5" }
+                    AppTitle {}
                     Label { text: tr("made_by"); color: "#c8cfdb"; font.pixelSize: 14 }
                     Label {
                         text: '<a href="https://github.com/Valentin-Anfossi/YeeLume" style="color:#7aa2f7; text-decoration:none">github.com/Valentin-Anfossi/YeeLume</a>'
