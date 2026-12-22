@@ -34,7 +34,7 @@ install_deps() {
     elif command -v zypper >/dev/null; then pm=zypper
     fi
     case "$pm" in
-        pacman) sudo pacman -S --needed --noconfirm python python-pyside6 ;;
+        pacman) sudo pacman -S --needed --noconfirm python pyside6 ;;
         apt)    sudo apt-get update -qq && sudo apt-get install -y python3 python3-pip \
                     && sudo apt-get install -y python3-pyside6 2>/dev/null || true ;;
         dnf)    sudo dnf install -y python3 python3-pyside6 ;;
@@ -54,8 +54,10 @@ install_files() {
     mkdir -p "$BIN_DIR" "$APPS_DIR" "$ICONS_DIR" "$AUTOSTART_DIR"
 
     # icon (hicolor theme so Icon=yeelume resolves)
-    mkdir -p "$ICONS_DIR/hicolor/128x128/apps"
-    cp "$SRC_DIR/assets/icon.png" "$ICONS_DIR/hicolor/128x128/apps/yeelume.png"
+    mkdir -p "$ICONS_DIR/hicolor/256x256/apps"
+    cp "$SRC_DIR/assets/icon_small.png" "$ICONS_DIR/hicolor/256x256/apps/yeelume.png"
+    # Remove the legacy location to avoid keeping a stale icon after upgrades.
+    rm -f "$ICONS_DIR/hicolor/128x128/apps/yeelume.png"
 
     # CLI symlink
     ln -sfn "$SRC_DIR/yeelume" "$BIN_DIR/yeelume"
@@ -89,7 +91,8 @@ EOF
 uninstall_files() {
     log "Uninstalling $APP_NAME"
     rm -f "$APPS_DIR/$DESKTOP_ID.desktop" "$AUTOSTART_DIR/$DESKTOP_ID.desktop" \
-          "$BIN_DIR/yeelume" "$ICONS_DIR/hicolor/128x128/apps/yeelume.png"
+          "$BIN_DIR/yeelume" "$ICONS_DIR/hicolor/256x256/apps/yeelume.png" \
+          "$ICONS_DIR/hicolor/128x128/apps/yeelume.png"
     command -v update-desktop-database >/dev/null && update-desktop-database "$APPS_DIR" 2>/dev/null || true
     log "Removed desktop entry, icon and CLI symlink. Config kept in ~/.config/yeelume/"
 }
