@@ -38,8 +38,12 @@ rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/yeelume" "$APPDIR/usr/lib/python"
 
 # app code
-cp "$ROOT/yeelume.py" "$ROOT/yeelume_qml.py" "$APPDIR/usr/share/yeelume/"
-cp -r "$ROOT/qml" "$ROOT/assets" "$APPDIR/usr/share/yeelume/"
+cp "$ROOT/yeelume.py" "$ROOT/yeelume_qml.py" \
+   "$ROOT/provision.py" "$ROOT/miio.py" "$ROOT/miio_aes.py" \
+   "$APPDIR/usr/share/yeelume/"
+cp -r "$ROOT/yeelume_core" "$ROOT/yeelume_desktop" \
+      "$ROOT/qml" "$ROOT/assets" "$APPDIR/usr/share/yeelume/"
+find "$APPDIR/usr/share/yeelume" -type d -name __pycache__ -prune -exec rm -rf {} +
 
 # python deps — keep only the modules the app uses (the rest have missing system libs)
 cp -r "$SITE/PySide6" "$APPDIR/usr/lib/python/"

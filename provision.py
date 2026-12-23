@@ -16,8 +16,7 @@ import time
 
 import miio
 
-CONFIG_DIR = os.path.expanduser("~/.config/yeelume")
-TOKEN_DIR = os.path.join(CONFIG_DIR, "tokens")
+from yeelume_core.paths import TOKEN_DIR
 
 
 def _save_private(path, data):

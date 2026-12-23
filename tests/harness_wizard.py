@@ -16,7 +16,7 @@ miio.guess_setup_ip = lambda: "127.0.0.1"
 from PySide6.QtWidgets import QApplication
 app = QApplication([])
 import yeelume_qml
-b = yeelight_qml.Backend()
+b = yeelume_qml.Backend()
 discovered = []
 b.discover = lambda: discovered.append(1)
 ev = {"join_done": [], "ap_joined": [], "done": [], "log": []}

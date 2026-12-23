@@ -11,6 +11,7 @@ sys.path.insert(0, ROOT)
 import yeelume
 from PySide6.QtCore import QCoreApplication
 import yeelume_qml as yq
+import yeelume_desktop.scene_runner as scene_runner_module
 
 
 def test_normalization():
@@ -91,7 +92,7 @@ def run_scene(scene, generation, stop_after=None):
         if stop_after is not None and len(events) >= stop_after:
             stop.set()
 
-    backend._send_scene_state = fake_send
+    backend.scene_runner._send_scene_state = fake_send
     started = time.monotonic()
     thread = threading.Thread(target=backend._run_steps,
                               args=(host, scene, generation, stop), daemon=True)
@@ -120,7 +121,7 @@ try:
     print("PASS new scenes default to Preset and step IDs are unique")
 
     # Les constantes sont raccourcies uniquement pour ce test hors réseau.
-    yq.STEP_DELAY_MIN_MS = 1
+    scene_runner_module.STEP_DELAY_MIN_MS = 1
     hold_scene = {
         "id": "hold", "mode": "timed",
         "steps": [{"id": "a", "delay": 30}, {"id": "b", "delay": 40}],

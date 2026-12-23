@@ -30,8 +30,15 @@ class MockMiIO:
         self.wifi = None
         self._stop = threading.Event()
         self._th = None
+        self._socket = None
 
     def start(self):
+        # Bind synchronously so callers can connect as soon as start() returns.
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((self.host, self.port))
+        sock.settimeout(0.3)
+        self._socket = sock
         self._th = threading.Thread(target=self._serve, daemon=True)
         self._th.start()
 
@@ -41,10 +48,7 @@ class MockMiIO:
             self._th.join(timeout=2)
 
     def _serve(self):
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        s.bind((self.host, self.port))
-        s.settimeout(0.3)
+        s = self._socket
         while not self._stop.is_set():
             try:
                 data, addr = s.recvfrom(4096)
